@@ -9,7 +9,7 @@
  * 4. PWA offline support & 1-tap installation
  */
 
-const CACHE_VERSION = 'v12';
+const CACHE_VERSION = 'v13';
 const STATIC_CACHE = `elder-salviejo-shell-${CACHE_VERSION}`;
 const IMAGE_CACHE = `elder-salviejo-images-${CACHE_VERSION}`;
 const DATA_CACHE = `elder-salviejo-data-${CACHE_VERSION}`;
@@ -29,6 +29,7 @@ const STATIC_SHELL = [
   '/js/countdown.js',
   '/js/book.js',
   '/js/print-helper.js',
+  '/js/photo-fit.js',
   '/favicon.svg',
   '/favicon-32x32.png',
   '/favicon-16x16.png',

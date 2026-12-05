@@ -354,16 +354,18 @@
               const cleanText = cleanBookEntryText(found.text);
               const hasImg = Boolean(found.image || found.cdnImage || found.imageFilename);
               const entryIndex = entries.indexOf(found);
-              const archivedImage = found.archivedImage || window.getArchivedPhotoPath(weekDetails.slug, found, entryIndex);
-              let imgSrc = archivedImage || found.cdnImage || found.image || '';
-              const photoPath = archivedImage.replace(/^\/+/, '');
+              const photoPath = window.getArchivedPhotoPath(weekDetails.slug, found, entryIndex).replace(/^\/+/, '');
+              const archivedImage = found.archivedImage || (photoPath
+                ? `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/${photoPath}`
+                : '');
+              let imgSrc = found.image || found.cdnImage || archivedImage;
               const time = window.getPhotoCaptureTime(found);
               let cdnFallback = '';
               let legacyCdn = '';
 
               if (photoPath) {
-                cdnFallback = `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/${photoPath}`;
-                legacyCdn = `https://cdn.jsdelivr.net/gh/AllensCreations/gmail-diary-vault@main/${photoPath}`;
+                cdnFallback = `https://cdn.jsdelivr.net/gh/AllensCreations/gmail-diary-vault@main/${photoPath}`;
+                legacyCdn = `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/${photoPath}`;
               }
 
               let plateIdx = -1;

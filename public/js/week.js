@@ -188,16 +188,18 @@ function renderWeek(week) {
     const dayName = stdDay.charAt(0).toUpperCase() + stdDay.slice(1);
     if (found) {
       const photoIndex = rawEntries.indexOf(found);
-      const archivedImage = found.archivedImage || window.getArchivedPhotoPath(week.slug, found, photoIndex);
-      const photoPath = archivedImage.replace(/^\/+/, '');
+      const photoPath = window.getArchivedPhotoPath(week.slug, found, photoIndex).replace(/^\/+/, '');
+      const archivedImage = found.archivedImage || (photoPath
+        ? `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/${photoPath}`
+        : '');
       const time = window.getPhotoCaptureTime(found);
       return {
         day: dayName,
         dayKey: stdDay,
         text: cleanEntryText(found.text) || `${dayName} field reflections and missionary service in Dumaguete.`,
-        image: archivedImage || found.cdnImage || found.image || null,
-        cdnFallback: photoPath ? `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/${photoPath}` : '',
-        legacyCdn: photoPath ? `https://cdn.jsdelivr.net/gh/AllensCreations/gmail-diary-vault@main/${photoPath}` : '',
+        image: found.image || found.cdnImage || archivedImage || null,
+        cdnFallback: photoPath ? `https://cdn.jsdelivr.net/gh/AllensCreations/gmail-diary-vault@main/${photoPath}` : '',
+        legacyCdn: photoPath ? `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/${photoPath}` : '',
         aspectRatio: (found && (found.aspectRatio || (found.width && found.height ? found.width / found.height : 0.75))) || 0.75,
         time,
         date: found.date || '',
