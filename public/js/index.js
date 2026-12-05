@@ -8,6 +8,11 @@ let allWeeks = [];
 let activeDocketIndex = -1;
 
 document.addEventListener('DOMContentLoaded', () => {
+  // Clear search input to prevent accidental filtering
+  const searchInput = document.getElementById('searchInput');
+  if (searchInput) searchInput.value = '';
+  console.log('[DEBUG] Search input cleared');
+
   setupImageProtection();
   fetchWeeks();
   fetchStats();
@@ -85,15 +90,37 @@ async function fetchWeeks() {
     const response = await fetch('/api/weeks');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
-    allWeeks = data.weeks || [];
+    const rawWeeks = data.weeks || [];
+    allWeeks = rawWeeks.filter(w => !w.slug?.startsWith('test-') && !String(w.id || '').startsWith('test-'));
+
+    if (allWeeks.length === 0) {
+      try {
+        const sampleRes = await fetch('/sample-data/sample-payload.json');
+        if (sampleRes.ok) {
+          const sample = await sampleRes.json();
+          allWeeks = [{
+            id: 1,
+            slug: sample.slug,
+            title: sample.title,
+            publishedAt: sample.publishedAt,
+            rawSubject: sample.rawSubject,
+            sender: sample.sender,
+            totalEntries: sample.totalEntries,
+            imageCount: sample.imageCount,
+            verse: sample.verse,
+            previewImage: sample.entries && sample.entries[0] ? (sample.entries[0].cdnImage || sample.entries[0].image) : null,
+            snippet: sample.entries && sample.entries[0] ? sample.entries[0].text : '',
+            entries: sample.entries
+          }];
+        }
+      } catch (_) {}
+    }
 
     try {
       localStorage.setItem('gdv_cached_weeks', JSON.stringify(allWeeks));
     } catch (_) {}
 
-    const countEl = document.getElementById('totalWeeksCount');
-    if (countEl) countEl.innerText = allWeeks.length;
-
+    updateVaultStats(allWeeks);
     renderWeeks(allWeeks);
   } catch (err) {
     console.warn('API error, attempting sample payload fallback:', err);
@@ -111,12 +138,11 @@ async function fetchWeeks() {
           totalEntries: sample.totalEntries,
           imageCount: sample.imageCount,
           verse: sample.verse,
-          previewImage: sample.entries && sample.entries[0] ? sample.entries[0].image : null,
+          previewImage: sample.entries && sample.entries[0] ? (sample.entries[0].cdnImage || sample.entries[0].image) : null,
           snippet: sample.entries && sample.entries[0] ? sample.entries[0].text : '',
           entries: sample.entries
         }];
-        const countEl = document.getElementById('totalWeeksCount');
-        if (countEl) countEl.innerText = allWeeks.length;
+        updateVaultStats(allWeeks);
         renderWeeks(allWeeks);
         return;
       }
@@ -133,6 +159,36 @@ async function fetchWeeks() {
       </div>
     `;
   }
+}
+
+function updateVaultStats(weeks) {
+  let photoCount = 0;
+  weeks.forEach(w => {
+    if (w.imageCount) {
+      photoCount += Number(w.imageCount);
+    } else if (Array.isArray(w.entries)) {
+      photoCount += w.entries.filter(e => e.image || e.cdnImage || e.imageFilename).length;
+    } else {
+      photoCount += 7;
+    }
+  });
+
+  // Query gallery count for total photo plates in vault
+  fetch('/api/gallery')
+    .then(r => r.json())
+    .then(gData => {
+      const gCount = (gData.photos && gData.photos.length) || 38;
+      const total = Math.max(photoCount, gCount);
+      const totalPhotosEl = document.getElementById('totalPhotosCount');
+      if (totalPhotosEl) totalPhotosEl.innerText = total;
+    })
+    .catch(() => {
+      const totalPhotosEl = document.getElementById('totalPhotosCount');
+      if (totalPhotosEl) totalPhotosEl.innerText = Math.max(photoCount, 38);
+    });
+
+  const totalWeeksEl = document.getElementById('totalWeeksCount');
+  if (totalWeeksEl) totalWeeksEl.innerText = weeks.length;
 }
 
 // Render weekly journal entries in Archival Two-Column Ledger layout
@@ -164,15 +220,32 @@ function renderWeeks(weeks) {
     });
 
     const weekNum = String(weeks.length - index).padStart(2, '0');
-    const titleText = escapeHtml(w.title || `Week ${weekNum} — Dumaguete Field Letter`);
+    const titleText = escapeHtml(w.title || `Week ${weekNum}: Dumaguete Field Letter`);
     const snippetText = escapeHtml(w.snippet || 'Daily field reflections, companion study notes, and polaroid photographs from the Philippine mission.');
     const scriptureRef = w.verse && w.verse.reference ? escapeHtml(w.verse.reference) : null;
     const photoCount = w.imageCount || (Array.isArray(w.entries) ? w.entries.length : 7);
     const isCurrent = index === 0;
 
-    let photoDateStamp = formattedDate.toUpperCase();
-    if (w.entries && w.entries[0] && w.entries[0].archivalStamp) {
-      photoDateStamp = w.entries[0].archivalStamp;
+    let entriesStripHtml = '';
+    const rawEntries = Array.isArray(w.entries)
+      ? w.entries
+      : (typeof w.entries === 'string' ? JSON.parse(w.entries || '[]') : []);
+    if (rawEntries.length > 0) {
+      const dayLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+      entriesStripHtml = rawEntries.slice(0, 7).map((e, idx) => {
+        const thumb = e.cdnImage || e.image || (e.imageFilename ? `/vault/gallery/photos/${e.imageFilename}` : null);
+        const dayLabel = dayLetters[idx] || (e.day ? e.day.slice(0, 1) : String(idx + 1));
+        return `
+          <div class="relative w-9 h-9 sm:w-11 sm:h-11 rounded border border-stone-200 bg-stone-100 overflow-hidden shrink-0 group/thumb shadow-2xs" title="${escapeHtml(e.day || 'Day ' + (idx + 1))}: ${escapeHtml(e.text ? e.text.slice(0, 60) : '')}">
+            ${thumb ? `
+              <img src="${thumb}" alt="${escapeHtml(e.day || 'Plate')}" class="w-full h-full object-cover group-hover/thumb:scale-110 transition duration-200" loading="lazy" />
+            ` : `
+              <div class="w-full h-full flex items-center justify-center font-mono text-[8px] text-stone-400">P</div>
+            `}
+            <span class="absolute bottom-0 right-0 font-mono text-[7.5px] font-bold bg-stone-900/80 text-white px-1 leading-none rounded-tl">${dayLabel}</span>
+          </div>
+        `;
+      }).join('');
     }
 
     return `
@@ -192,7 +265,7 @@ function renderWeeks(weeks) {
                 src="${escapeHtml(w.previewImage)}"
                 alt="Week ${weekNum} preview"
                 loading="lazy"
-                class="w-full h-full object-cover min-h-[120px] sm:min-h-[160px] opacity-90 group-hover:opacity-100 transition duration-300"
+                class="w-full h-full object-cover min-h-[120px] sm:min-h-[160px] transition duration-200"
               />
               <!-- Week badge over photo -->
               <span class="absolute top-3 left-3 font-mono text-[10px] font-bold bg-stone-900/80 text-stone-100 px-2 py-0.5 rounded tracking-widest uppercase">
@@ -228,22 +301,41 @@ function renderWeeks(weeks) {
               ${snippetText}
             </p>
 
-            <!-- Footer row -->
-            <div class="flex items-center justify-between mt-2 pt-2 border-t border-stone-100">
-              <div class="flex items-center gap-3 text-[11px] font-mono text-stone-400">
-                <span>${photoCount} plates</span>
-                ${scriptureRef ? `<span class="text-stone-300">•</span><span class="text-amber-700">${scriptureRef}</span>` : ''}
+            <!-- 7-Photo Preview Strip -->
+            ${entriesStripHtml ? `
+              <div class="mt-1.5 flex items-center gap-1.5 overflow-x-auto pb-1">
+                ${entriesStripHtml}
               </div>
-              <div class="flex items-center gap-3">
-                <span class="font-mono text-[11px] font-bold text-red-800 group-hover:text-red-950 transition uppercase tracking-wider">
-                  Open &rarr;
-                </span>
+            ` : ''}
+
+            <!-- Footer row with Action Buttons -->
+            <div class="flex flex-wrap items-center justify-between gap-2 mt-2 pt-2 border-t border-stone-100">
+              <div class="flex items-center gap-2 text-[11px] font-mono text-stone-400">
+                <span>${photoCount} plates</span>
+                ${scriptureRef ? `<span class="text-stone-300">•</span><span class="text-amber-700 truncate max-w-[120px] sm:max-w-none">${scriptureRef}</span>` : ''}
+              </div>
+              <div class="flex items-center gap-2" onclick="event.stopPropagation()">
                 <a
                   href="/week/${encodeURIComponent(w.slug || w.id)}"
-                  onclick="event.stopPropagation()"
-                  class="font-mono text-[10px] text-stone-400 hover:text-stone-700 underline transition"
+                  class="font-mono text-[10.5px] font-medium text-stone-700 hover:text-stone-950 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded border border-stone-200 transition"
+                  title="Open 7-Photo Weekly Journal Sheet"
                 >
-                  Permalink
+                  Sheet &rarr;
+                </a>
+                <a
+                  href="/book#chapter-week-${encodeURIComponent(w.slug || w.id)}"
+                  class="font-mono text-[10.5px] font-medium text-stone-700 hover:text-stone-950 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded border border-stone-200 transition"
+                  title="Open in Keepsake Book"
+                >
+                  Book
+                </a>
+                <a
+                  href="/book.pdf"
+                  download="Elder-Salviejo-Dumaguete-Mission-Record.pdf"
+                  class="font-mono text-[10.5px] font-medium text-red-800 hover:text-red-950 bg-red-50 hover:bg-red-100 px-2 py-0.5 rounded border border-red-200 transition"
+                  title="Download Commemorative PDF"
+                >
+                  PDF
                 </a>
               </div>
             </div>
@@ -305,8 +397,11 @@ async function openDocket(index) {
       const res = await fetch(`/api/weeks/${encodeURIComponent(week.slug || week.id)}`);
       if (res.ok) {
         const fullData = await res.json();
-        entries = fullData.entries || [];
+        entries = (fullData.week && fullData.week.entries) || fullData.entries || [];
         week.entries = entries;
+        if (fullData.week && fullData.week.verse) {
+          week.verse = fullData.week.verse;
+        }
       }
     } catch (_) {}
   }
@@ -324,7 +419,7 @@ function renderDocketBody(week, entries) {
         "${escapeHtml(week.verse.text)}"
       </p>
       <span class="block mt-2 font-mono text-xs font-semibold text-red-800 uppercase tracking-wider">
-        — ${escapeHtml(week.verse.reference || 'Daily Scripture Reflection')}
+        · ${escapeHtml(week.verse.reference || 'Daily Scripture Reflection')}
       </span>
     </div>
   ` : '';

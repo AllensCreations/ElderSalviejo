@@ -35,6 +35,18 @@
       "destination": "/admin"
     },
     {
+      "source": "/api/weeks/:id",
+      "destination": "/api/weeks?id=:id"
+    },
+    {
+      "source": "/api/book",
+      "destination": "/api/weeks?type=book"
+    },
+    {
+      "source": "/api/debug",
+      "destination": "/api/admin?action=debug"
+    },
+    {
       "source": "/api/subscribers",
       "destination": "/api/subscribe"
     },
@@ -72,7 +84,7 @@
       ]
     },
     {
-      "source": "/(Icon.ico|favicon.ico|favicon.svg|favicon-32x32.png|favicon-16x16.png|manifest.json)",
+      "source": "/(Icon.ico|favicon.ico|favicon.svg|favicon-32x32.png|favicon-16x16.png|manifest.json|book.pdf)",
       "headers": [
         {
           "key": "Cache-Control",
@@ -85,7 +97,16 @@
       "headers": [
         {
           "key": "Cache-Control",
-          "value": "public, s-maxage=60, stale-while-revalidate=300"
+          "value": "public, s-maxage=30, stale-while-revalidate=120"
+        }
+      ]
+    },
+    {
+      "source": "/api/book",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, s-maxage=300, stale-while-revalidate=600"
         }
       ]
     },

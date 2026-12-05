@@ -1,7 +1,7 @@
 /**
  * Gmail Weekly Diary Exporter & Automated P-Day Broadcast Engine
  * Philippines Dumaguete Mission • Elder Salviejo
- * 
+ *
  * Features:
  * 1. Dual Passcode Routing:
  *    - Configurable Secret Passcodes for Direct Polaroid Gallery upload and Weekly Journal reflections
@@ -370,6 +370,70 @@ function scheduleContinuationTrigger_() {
     .after(30000)
     .create();
   Logger.log('Scheduled automatic continuation trigger in 30 seconds.');
+}
+
+/**
+ * Diagnostic: Tests the live Vercel connection and checks if Turso is configured.
+ * Run this from the Apps Script toolbar to instantly verify:
+ *   1. Vercel endpoint is reachable
+ *   2. TURSO_DATABASE_URL is set on Vercel
+ *   3. How many weeks are in the live database
+ *
+ * If weekCount is 0 or tursoConfigured is false, go to:
+ * Vercel Dashboard -> Project -> Settings -> Environment Variables
+ * and add TURSO_DATABASE_URL and TURSO_AUTH_TOKEN.
+ */
+function testVercelConnection() {
+  Logger.log('====================================================');
+  Logger.log('=== VERCEL + TURSO CONNECTION DIAGNOSTIC ===');
+  Logger.log('====================================================');
+
+  const siteUrl = (PropertiesService.getScriptProperties().getProperty('SITE_URL') || CONFIG.SITE_URL).replace(/\/$/, '');
+  const ingestSecret = PropertiesService.getScriptProperties().getProperty('INGEST_SECRET') || CONFIG.INGEST_SECRET;
+
+  try {
+    const debugUrl = `${siteUrl}/api/debug`;
+    Logger.log(`Hitting: ${debugUrl}`);
+    const res = UrlFetchApp.fetch(debugUrl, {
+      method: 'get',
+      headers: { 'Authorization': `Bearer ${ingestSecret}` },
+      muteHttpExceptions: true
+    });
+    const code = res.getResponseCode();
+    Logger.log(`HTTP Status: ${code}`);
+
+    if (code === 200) {
+      const data = JSON.parse(res.getContentText());
+      Logger.log(`Environment   : ${data.environment || 'unknown'}`);
+      Logger.log(`Turso Ready   : ${data.turso.configured ? 'YES - Connected' : 'NO - MISSING ENV VARS!'}`);
+      Logger.log(`URL Present   : ${data.turso.urlPresent ? 'YES' : 'NO - TURSO_DATABASE_URL not set'}`);
+      Logger.log(`Token Present : ${data.turso.tokenPresent ? 'YES' : 'NO - TURSO_AUTH_TOKEN not set'}`);
+      Logger.log(`Week Count    : ${data.turso.weekCount} week(s) in database`);
+      if (data.turso.error) Logger.log(`DB Error      : ${data.turso.error}`);
+      Logger.log(`Action        : ${data.action}`);
+
+      if (!data.turso.configured) {
+        Logger.log('');
+        Logger.log('[ACTION REQUIRED] TURSO_DATABASE_URL and TURSO_AUTH_TOKEN are NOT set on Vercel!');
+        Logger.log('Go to: https://vercel.com -> Your Project -> Settings -> Environment Variables');
+        Logger.log('Add: TURSO_DATABASE_URL = libsql://your-db-name.turso.io');
+        Logger.log('Add: TURSO_AUTH_TOKEN = your-auth-token');
+        Logger.log('Then redeploy the project.');
+      } else if (data.turso.weekCount === 0) {
+        Logger.log('');
+        Logger.log('[NOTE] Turso is connected but has 0 weeks. Run processWeeklyDiaryEmails() to ingest emails.');
+      } else {
+        Logger.log('');
+        Logger.log(`[OK] Everything is configured. ${data.turso.weekCount} week(s) live in the vault.`);
+      }
+    } else {
+      Logger.log(`Unexpected response (${code}): ${res.getContentText().substring(0, 200)}`);
+    }
+  } catch (err) {
+    Logger.log(`Connection error: ${err.message}`);
+    Logger.log('Check that VERCEL_INGEST_URL / SITE_URL property is set correctly.');
+  }
+  Logger.log('====================================================');
 }
 
 /**
@@ -1539,6 +1603,52 @@ function removeAllTriggers() {
   const matches = parenMatches.length >= dashMatches.length ? parenMatches : dashMatches;
 
   if (matches.length > 0) {
+    // Hybrid Day-to-Image Matching:
+    // 1. Check if image filename contains the day name (e.g. "monday.jpg", "mon_1.png", "day1.jpeg")
+    // 2. Unmatched images fill remaining day slots sequentially
+    const dayOrder = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+    const matchedImageMap = {}; // dayName -> encodedImage
+    const usedImageIndices = new Set();
+
+    // Pass 1: Match by filename keywords
+    matches.forEach(m => {
+      const day = m.dayName;
+      const dayShort = day.substring(0, 3).toLowerCase(); // 'mon', 'tue', etc.
+      const dayFull = day.toLowerCase();
+      const dayIndexStr = String(dayOrder.indexOf(day) + 1); // '1' for Monday, '2' for Tuesday
+
+      for (let idx = 0; idx < encodedImages.length; idx++) {
+        if (usedImageIndices.has(idx)) continue;
+        const fname = (encodedImages[idx].filename || '').toLowerCase();
+        // Check for full day name, 3-letter prefix, or day number (e.g., day_1, day-1, d1)
+        if (
+          fname.includes(dayFull) ||
+          fname.includes(dayShort) ||
+          new RegExp(`(?:day|img|photo)[-_ ]*0*${dayIndexStr}(?:[^0-9]|$)`, 'i').test(fname)
+        ) {
+          matchedImageMap[day] = encodedImages[idx];
+          usedImageIndices.add(idx);
+          break;
+        }
+      }
+    });
+
+    // Pass 2: Fill remaining unmatched days with unused images in sequential order
+    let remainingImageIdx = 0;
+    matches.forEach(m => {
+      const day = m.dayName;
+      if (!matchedImageMap[day]) {
+        while (remainingImageIdx < encodedImages.length && usedImageIndices.has(remainingImageIdx)) {
+          remainingImageIdx++;
+        }
+        if (remainingImageIdx < encodedImages.length) {
+          matchedImageMap[day] = encodedImages[remainingImageIdx];
+          usedImageIndices.add(remainingImageIdx);
+          remainingImageIdx++;
+        }
+      }
+    });
+
     for (let i = 0; i < matches.length; i++) {
       const current = matches[i];
       const contentStart = current.startIndex + current.headerLength;
@@ -1553,25 +1663,27 @@ function removeAllTriggers() {
         .replace(/^[-—:\s]+/, '')
         .trim();
 
-      // Pair image attachments in order (image 1 → Monday, 2 → Tuesday, etc.)
-      const imageObj = encodedImages[i] ? encodedImages[i].dataUri : null;
+      const pairedImg = matchedImageMap[current.dayName] || null;
 
       entries.push({
         day: current.dayName,
         text: dayText,
-        image: imageObj,
-        imageFilename: encodedImages[i] ? encodedImages[i].filename : null
+        image: pairedImg ? pairedImg.dataUri : null,
+        imageFilename: pairedImg ? pairedImg.filename : null
       });
     }
 
-    // Extra images beyond the day count get appended as bonus plates
-    for (let j = matches.length; j < encodedImages.length; j++) {
-      entries.push({
-        day: `EXTRA PHOTO ${j - matches.length + 1}`,
-        text: '',
-        image: encodedImages[j].dataUri,
-        imageFilename: encodedImages[j].filename
-      });
+    // Extra images not assigned to any day get appended as bonus plates
+    let extraCount = 1;
+    for (let j = 0; j < encodedImages.length; j++) {
+      if (!usedImageIndices.has(j)) {
+        entries.push({
+          day: `EXTRA PHOTO ${extraCount++}`,
+          text: '',
+          image: encodedImages[j].dataUri,
+          imageFilename: encodedImages[j].filename
+        });
+      }
     }
 
   } else {
@@ -1755,6 +1867,16 @@ function sendPayloadToVercel_(payload) {
   const url = getIngestUrl();
   const secret = PropertiesService.getScriptProperties().getProperty('INGEST_SECRET') || CONFIG.INGEST_SECRET;
   
+  const serializedPayload = JSON.stringify(payload);
+  const payloadBytes = serializedPayload.length;
+  const payloadMb = (payloadBytes / (1024 * 1024)).toFixed(2);
+
+  if (payloadBytes > 4.2 * 1024 * 1024) {
+    Logger.log(`[CRITICAL WARNING] Ingest payload size is ${payloadMb} MB, which may exceed Vercel's 4.5 MB serverless limit!`);
+  } else {
+    Logger.log(`Ingest payload size: ${payloadMb} MB (${payloadBytes} bytes).`);
+  }
+
   const options = {
     method: 'post',
     contentType: 'application/json',
@@ -1762,7 +1884,7 @@ function sendPayloadToVercel_(payload) {
       'Authorization': 'Bearer ' + secret,
       'User-Agent': 'ElderSalviejo-GAS/2.0'
     },
-    payload: JSON.stringify(payload),
+    payload: serializedPayload,
     muteHttpExceptions: true
   };
   
@@ -1931,8 +2053,8 @@ function compressAndResizeAttachment(att, targetWidth) {
   const origKb = Math.round(originalBytes.length / 1024);
   const contentType = att.getContentType() || 'image/jpeg';
 
-  // If the image size is already small (<= 350 KB), preserve original quality and skip compression
-  const MAX_UNCOMPRESSED_KB = 350;
+  // If the image size is already small (<= 200 KB), preserve original quality and skip compression
+  const MAX_UNCOMPRESSED_KB = 200;
   if (origKb <= MAX_UNCOMPRESSED_KB) {
     Logger.log(`Image "${att.getName()}" is already optimal (${origKb} KB <= ${MAX_UNCOMPRESSED_KB} KB). Skipping compression.`);
     return {

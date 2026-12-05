@@ -42,28 +42,36 @@ async function loadWeek() {
   }
 
   // Instant SWR cache
+  let hasCachedWeek = false;
   try {
     const cached = localStorage.getItem(`gdv_week_${slug}`);
     if (cached) {
       const cachedWeek = JSON.parse(cached);
-      if (cachedWeek) renderWeek(cachedWeek);
+      if (cachedWeek) {
+        renderWeek(cachedWeek);
+        hasCachedWeek = true;
+      }
     }
   } catch (_) {}
 
   try {
-    const response = await fetch(`/api/weeks/${encodeURIComponent(slug)}`);
+    const response = await fetch(`/api/weeks/${encodeURIComponent(slug)}`, { cache: 'no-store' });
     if (!response.ok) {
-      if (response.status === 404) {
-        showError('The requested weekly journal entry was not found in the archive.');
-        return;
+      if (!hasCachedWeek) {
+        showError(
+          response.status === 404
+            ? 'The requested weekly journal entry was not found in the archive.'
+            : 'Unable to load this journal right now. Please check your connection and try again.',
+          response.status === 404 ? 'Entry Not Found' : 'Journal Unavailable'
+        );
       }
-      throw new Error(`HTTP ${response.status}`);
+      return;
     }
 
     const data = await response.json();
     const week = data.week;
     if (!week) {
-      showError('Empty response from archive.');
+      if (!hasCachedWeek) showError('The archive returned no journal entry.', 'Journal Unavailable');
       return;
     }
 
@@ -73,8 +81,13 @@ async function loadWeek() {
 
     renderWeek(week);
   } catch (err) {
-    console.warn('API error, attempting sample fallback:', err);
-    loadSamplePayload();
+    console.warn('Unable to load journal from API:', err);
+    if (!hasCachedWeek) {
+      showError(
+        'Unable to load this journal right now. Please check your connection and try again.',
+        'Journal Unavailable'
+      );
+    }
   }
 }
 
@@ -85,60 +98,140 @@ async function loadSamplePayload() {
     const sample = await res.json();
     renderWeek(sample);
   } catch (err) {
-    showError('Unable to load weekly journal entries.');
+    showError('Unable to load the sample journal. Please check your connection and try again.', 'Journal Unavailable');
   }
+}
+
+function optimizeWeeklyJustifiedRows(photos) {
+  const splits = [[2, 3, 2], [3, 2, 2], [2, 2, 3]];
+  let best = null;
+  let minVar = Infinity;
+
+  function combinations(arr, k) {
+    if (k === 0) return [[]];
+    if (arr.length === 0) return [];
+    const [head, ...tail] = arr;
+    const withHead = combinations(tail, k - 1).map(c => [head, ...c]);
+    const withoutHead = combinations(tail, k);
+    return [...withHead, ...withoutHead];
+  }
+
+  function getPartitions(items, sizes) {
+    if (sizes.length === 1) return [[items]];
+    const [s, ...rest] = sizes;
+    const res = [];
+    const comb = combinations(items, s);
+    for (const c of comb) {
+      const remaining = items.filter(x => !c.includes(x));
+      const sub = getPartitions(remaining, rest);
+      for (const sPart of sub) {
+        res.push([c, ...sPart]);
+      }
+    }
+    return res;
+  }
+
+  for (const split of splits) {
+    const parts = getPartitions(photos, split);
+    for (const p of parts) {
+      const sums = p.map(row => row.reduce((acc, x) => acc + (x.aspectRatio || 0.75), 0));
+      const mean = sums.reduce((a, b) => a + b, 0) / 3;
+      const variance = sums.reduce((a, b) => a + Math.pow(b - mean, 2), 0);
+
+      let inversions = 0;
+      const flattened = p.flat();
+      for (let i = 0; i < flattened.length; i++) {
+        for (let j = i + 1; j < flattened.length; j++) {
+          if (photos.indexOf(flattened[i]) > photos.indexOf(flattened[j])) {
+            inversions++;
+          }
+        }
+      }
+      const score = variance + inversions * 0.08;
+      if (score < minVar) {
+        minVar = score;
+        best = p;
+      }
+    }
+  }
+  return best || [photos.slice(0, 2), photos.slice(2, 5), photos.slice(5)];
 }
 
 function renderWeek(week) {
   const loadingEl = document.getElementById('loadingState');
   const contentEl = document.getElementById('diaryContent');
+  const errorEl = document.getElementById('errorState');
   if (loadingEl) loadingEl.classList.add('hidden');
   if (contentEl) contentEl.classList.remove('hidden');
+  if (errorEl) errorEl.classList.add('hidden');
 
-  const titleEl = document.getElementById('weekTitle');
-  if (titleEl) titleEl.innerText = week.title || 'Weekly Missionary Journal';
+  const pubDate = new Date(week.publishedAt || week.createdAt || Date.now());
+  const formattedDate = pubDate.toLocaleDateString('en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric'
+  });
 
-  const dateStampEl = document.getElementById('weekDateStamp');
-  if (dateStampEl) {
-    const pubDate = new Date(week.publishedAt || week.createdAt || Date.now());
-    dateStampEl.innerText = pubDate.toLocaleDateString('en-US', {
-      weekday: 'long',
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric'
-    });
-  }
-
-  const entries = Array.isArray(week.entries)
+  const rawEntries = Array.isArray(week.entries)
     ? week.entries
     : (typeof week.entries === 'string' ? JSON.parse(week.entries || '[]') : []);
 
-  const countEl = document.getElementById('entryCountBadge');
-  if (countEl) countEl.innerText = `${entries.length} Photo Plates`;
+  // Standard 7-day sequence (Mon-Sun) to ensure complete 7-image sheet layout
+  const standardDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+  const sevenDays = standardDays.map((stdDay, idx) => {
+    const found = rawEntries.find((e, eIdx) => {
+      const clean = cleanDayName(e.day, eIdx).toLowerCase();
+      return clean.includes(stdDay) || (stdDay === 'wednesday' && clean.includes('wed')) || (stdDay === 'thursday' && clean.includes('thu'));
+    }) || rawEntries[idx];
 
-  // Scripture Card
-  const verseRefEl = document.getElementById('verseReference');
-  const verseTextEl = document.getElementById('verseText');
-  if (week.verse && (week.verse.text || week.verse.reference)) {
-    if (verseRefEl) verseRefEl.innerText = week.verse.reference || 'Weekly Scripture Reflection';
-    if (verseTextEl) verseTextEl.innerText = week.verse.text || '';
-  } else {
-    if (verseRefEl) verseRefEl.innerText = 'Doctrine and Covenants 68:6';
-    if (verseTextEl) verseTextEl.innerText = 'Wherefore, be of good cheer, and do not fear, for I the Lord am with you, and will stand by you; and you shall bear record of me, even Jesus Christ, that I am the Son of the living God...';
-  }
+    const dayName = stdDay.charAt(0).toUpperCase() + stdDay.slice(1);
+    if (found) {
+      return {
+        day: dayName,
+        dayKey: stdDay,
+        text: cleanEntryText(found.text) || `${dayName} field reflections and missionary service in Dumaguete.`,
+        image: found.image || (found.imageFilename ? `/vault/gallery/photos/${found.imageFilename}` : (found.cdnImage || null)),
+        cdnFallback: found.imageFilename ? `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/vault/gallery/photos/${found.imageFilename}` : '',
+        legacyCdn: found.imageFilename ? `https://cdn.jsdelivr.net/gh/AllensCreations/gmail-diary-vault@main/vault/gallery/photos/${found.imageFilename}` : '',
+        aspectRatio: (found && (found.aspectRatio || (found.width && found.height ? found.width / found.height : 0.75))) || 0.75,
+        time: found.time || '12:00 PHT',
+        date: found.date || '',
+        archivalStamp: found.archivalStamp || ''
+      };
+    } else {
+      return {
+        day: dayName,
+        dayKey: stdDay,
+        text: `${dayName} companion study and field work.`,
+        image: null,
+        cdnFallback: '',
+        legacyCdn: '',
+        aspectRatio: 0.75,
+        time: '12:00 PHT',
+        date: '',
+        archivalStamp: ''
+      };
+    }
+  });
+
+  // Scripture Quote & Reference
+  const verse = week.verse || null;
+  const verseRef = (verse && (verse.reference || verse.ref)) || 'Alma 26:12';
+  const verseText = (verse && verse.text) || 'Yea, I know that I am nothing; as to my strength I am weak; therefore I will not boast of myself, but I will boast of my God, for in his strength I can do all things.';
 
   // Build collection for UniversalLightbox
-  window.WEEK_PLATES = entries.map((entry, index) => {
-    const dayClean = cleanDayName(entry.day, index);
-    const timeStamp = entry.archivalStamp || entry.capturedDateTime || (entry.time ? `${dayClean} • ${entry.time} (PHT)` : `${dayClean} • 2026`);
+  window.WEEK_PLATES = sevenDays.map((entry) => {
     return {
-      src: entry.cdnImage || entry.image,
-      title: `${dayClean} Field Plate`,
+      src: entry.image,
+      fallback: entry.cdnFallback,
+      legacyCdnSrc: entry.legacyCdn,
+      title: `${entry.day} Field Plate`,
       category: 'Weekly Missionary Journal',
-      capturedDate: entry.date,
+      capturedDate: entry.date || formattedDate,
       capturedTime: entry.time,
-      archivalStamp: timeStamp,
-      caption: cleanEntryText(entry.text) || 'Weekly missionary reflection from Negros Oriental.'
+      archivalStamp: entry.archivalStamp || `${entry.day} • ${entry.time}`,
+      caption: entry.text
     };
   });
 
@@ -156,71 +249,128 @@ function renderWeek(week) {
     }
   };
 
-  // Render Daily Journal Sheets
-  const container = document.getElementById('entriesList');
-  if (!container) return;
-
-  container.innerHTML = entries.map((entry, index) => {
-    const dayClean = cleanDayName(entry.day, index);
-    const cleanText = cleanEntryText(entry.text);
-    const stampText = entry.archivalStamp || entry.capturedDateTime || (entry.time ? `${dayClean} • ${entry.time} (PHT)` : `${dayClean} • 2026`);
-    // Short excerpt for inside the polaroid caption (max 80 chars)
-    const shortCaption = cleanText ? (cleanText.length > 80 ? cleanText.slice(0, 80).trimEnd() + '…' : cleanText) : stampText;
+  // 1:1 Square Photo Grid: 7 Daily Photos + 1 Weekly Scripture Reflection Plate (Flush 4x2 Grid)
+  const dailyCardsHtml = sevenDays.map((entry) => {
+    const origIndex = sevenDays.indexOf(entry);
+    const shortCaption = entry.text.length > 70 ? entry.text.slice(0, 70).trimEnd() + '…' : entry.text;
+    const hasImg = Boolean(entry.image);
 
     return `
-      <article class="journal-sheet mb-12">
-        
-        <!-- Day Divider: — MONDAY — -->
-        <div class="flex items-center gap-3 mb-7">
-          <div class="flex-1 h-px bg-stone-200"></div>
-          <span class="font-mono text-xs font-bold uppercase tracking-[0.2em] text-stone-700 whitespace-nowrap select-none">
-            &mdash;&nbsp;${escapeHtml(dayClean)}&nbsp;&mdash;
-          </span>
-          ${entry.date ? `<span class="font-mono text-[10px] text-stone-400">${escapeHtml(entry.date)}</span>` : ''}
-          <div class="flex-1 h-px bg-stone-200"></div>
+      <article
+        class="weekly-grid-card"
+        ${hasImg ? `onclick="openWeekPlate(${origIndex})"` : ''}
+        title="${escapeHtml(entry.day)} Reflection (Click to zoom)"
+      >
+        <div class="photo-frame-square">
+          ${hasImg ? `
+            <img
+              src="${escapeHtml(entry.image)}"
+              alt="${escapeHtml(entry.day)} missionary photograph"
+              class="w-full h-full object-cover block"
+              loading="eager"
+              decoding="async"
+              draggable="false"
+              oncontextmenu="return false;"
+              onerror="handleWeeklyImgError(this, '${escapeAttr(entry.cdnFallback)}', '${escapeAttr(entry.legacyCdn)}')"
+            />
+          ` : `
+            <div class="flex items-center justify-center h-full text-[9px] font-mono text-stone-400">Plate Pending</div>
+          `}
         </div>
-
-        <!-- Reflection Body (full text, shown above the polaroid) -->
-        <div class="max-w-2xl mx-auto space-y-4 mb-8">
-          <p class="${index === 0 ? 'docket-dropcap' : ''} text-stone-700 text-sm sm:text-base leading-relaxed font-sans">
-            ${escapeHtml(cleanText || 'No reflection recorded for this day.')}
+        <div class="weekly-card-chin">
+          <div class="flex items-baseline justify-between gap-1 shrink-0">
+            <strong class="chin-badge font-mono text-[9px] font-bold text-red-950 uppercase tracking-wider">${entry.day.slice(0, 3).toUpperCase()}</strong>
+            <span class="chin-time font-mono text-[7.5px] text-stone-400">${escapeHtml(entry.time)}</span>
+          </div>
+          <p class="font-sans text-[8.5px] sm:text-[9.5px] text-stone-700 leading-snug line-clamp-3 overflow-hidden text-left" title="${escapeHtml(entry.text)}">
+            ${escapeHtml(shortCaption)}
           </p>
         </div>
-
-        <!-- Polaroid Photo Card: Big photo first, short caption excerpt below inside the frame -->
-        ${(entry.cdnImage || entry.image) ? `
-          <div
-            class="polaroid-card cursor-pointer group"
-            onclick="openWeekPlate(${index})"
-            title="Click to open photo in lightbox"
-          >
-            <div class="polaroid-photo-frame">
-              <img
-                src="${escapeHtml(entry.cdnImage || entry.image)}"
-                alt="${escapeHtml(dayClean)} missionary photograph"
-                loading="lazy"
-                decoding="async"
-                draggable="false"
-                oncontextmenu="return false;"
-              />
-            </div>
-            <div class="polaroid-caption">
-              <span class="block truncate">${escapeHtml(shortCaption)}</span>
-              <span class="block text-stone-400 text-[10px] mt-0.5 font-mono uppercase tracking-widest">${escapeHtml(stampText)}</span>
-            </div>
-          </div>
-        ` : ''}
-
-        <!-- Footer stamp -->
-        <div class="pt-4 border-t border-stone-100 flex items-center justify-between font-mono text-xs text-stone-400">
-          <span>Day ${index + 1} of ${entries.length} • Dumaguete Field Record</span>
-          <span>Elder Salviejo</span>
-        </div>
-
-
       </article>
     `;
   }).join('');
+
+  // 8th Slot: Weekly Scripture Reflection Plate (completes the 4x2 grid seamlessly)
+  const scriptureCardHtml = `
+    <article class="weekly-grid-card weekly-scripture-seal-card">
+      <div class="scripture-seal-frame">
+        <div class="font-mono text-[8px] font-bold uppercase tracking-widest text-stone-400">
+          Weekly Reflection
+        </div>
+        <p class="font-serif italic text-[9.5px] sm:text-[10px] text-stone-800 leading-relaxed line-clamp-4">
+          “${escapeHtml(verseText)}”
+        </p>
+        <div class="font-mono text-[8px] text-red-900 font-bold uppercase tracking-wider">
+          ${escapeHtml(verseRef)}
+        </div>
+      </div>
+      <div class="weekly-card-chin">
+        <div class="flex items-baseline justify-between gap-1 shrink-0">
+          <strong class="chin-badge font-mono text-[9px] font-bold text-red-950 uppercase tracking-wider">REF</strong>
+          <span class="chin-time font-mono text-[7.5px] text-stone-400">P-DAY</span>
+        </div>
+        <p class="font-sans text-[8.5px] sm:text-[9.5px] text-stone-600 leading-snug line-clamp-2 overflow-hidden text-left">
+          Weekly spiritual study &amp; testimony from the Dumaguete Mission.
+        </p>
+      </div>
+    </article>
+  `;
+
+  const weekly8GridHtml = `
+    <div class="weekly-8grid-container">
+      ${dailyCardsHtml}
+      ${scriptureCardHtml}
+    </div>
+  `;
+
+  // Render 8-Plate Square Grid in true US Letter Sheet
+  contentEl.innerHTML = `
+    <div class="sheet">
+      <!-- Masthead -->
+      <header class="sheet-masthead">
+        <div class="masthead-title">
+          <span>Field Letter &amp; Weekly Journal</span>
+          <h1>${escapeHtml(week.title || 'Weekly Missionary Journal')}</h1>
+        </div>
+        <div class="masthead-meta">
+          <strong>${escapeHtml(formattedDate)}</strong><br>
+          Dumaguete City, Negros Oriental
+        </div>
+      </header>
+
+      <!-- Scripture Quote -->
+      <div class="scripture-strip">
+        <div class="scripture-quote">
+          “${escapeHtml(verseText)}”
+        </div>
+        <div class="scripture-ref">
+          ${escapeHtml(verseRef)}<br>
+          Dumaguete Mission
+        </div>
+      </div>
+
+      <!-- 8-Slot Square Photo Grid (1:1 Ratio, Flush 4x2 Layout) -->
+      <main class="scrapbook-adaptive-container">
+        ${weekly8GridHtml}
+      </main>
+
+      <!-- Page Footer -->
+      <footer class="sheet-footer">
+        <span>ELDER SALVIEJO • PHILIPPINES DUMAGUETE MISSION</span>
+        <span>FIELD JOURNAL ENTRY</span>
+      </footer>
+    </div>
+  `;
+}
+
+function escapeHtml(str) {
+  if (!str || typeof str !== 'string') return '';
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
+}
+
+function escapeAttr(str) {
+  if (!str || typeof str !== 'string') return '';
+  return str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#039;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function cleanDayName(rawDay, index) {
@@ -236,16 +386,35 @@ function cleanEntryText(rawText) {
   return text.trim();
 }
 
-function showError(msg) {
+function showError(msg, title = 'Entry Not Found') {
   const loadingEl = document.getElementById('loadingState');
   const contentEl = document.getElementById('diaryContent');
   const errorEl = document.getElementById('errorState');
+  const titleEl = document.getElementById('errorTitle');
   const msgEl = document.getElementById('errorMessage');
 
   if (loadingEl) loadingEl.classList.add('hidden');
   if (contentEl) contentEl.classList.add('hidden');
   if (errorEl) errorEl.classList.remove('hidden');
+  if (titleEl) titleEl.innerText = title;
   if (msgEl) msgEl.innerText = msg;
+}
+
+function handleWeeklyImgError(img, cdnFallback, legacyCdn) {
+  // Try CDN fallback first
+  if (cdnFallback) {
+    img.src = cdnFallback;
+    return;
+  }
+
+  // Try legacy CDN
+  if (legacyCdn) {
+    img.src = legacyCdn;
+    return;
+  }
+
+  // If all else fails, keep the broken image icon (will show alt text)
+  img.onerror = null; // Prevent infinite loop
 }
 
 document.addEventListener('DOMContentLoaded', () => {

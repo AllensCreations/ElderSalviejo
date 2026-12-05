@@ -1,6 +1,6 @@
 /* ==========================================================================
    Elder Salviejo • Weekly Journal View
-   Archival Editorial Edition — redesigned for clarity and typographic strength
+   Archival Editorial Edition: redesigned for clarity and typographic strength
    ========================================================================== */
 
 body.week-view {
@@ -9,7 +9,7 @@ body.week-view {
 }
 
 /* --------------------------------------------------------------------------
-   Journal Sheet — each day's card
+   Journal Sheet: each day's card
    -------------------------------------------------------------------------- */
 .journal-sheet {
   background-color: #ffffff;
@@ -20,7 +20,7 @@ body.week-view {
   position: relative;
 }
 
-/* Subtle paper texture top-edge line */
+/* Clean archival top-edge border */
 .journal-sheet::after {
   content: '';
   position: absolute;
@@ -28,13 +28,13 @@ body.week-view {
   left: 0;
   right: 0;
   height: 2px;
-  background: linear-gradient(90deg, transparent 5%, var(--border-archival) 20%, var(--border-archival) 80%, transparent 95%);
+  background: var(--border-archival);
   border-radius: 10px 10px 0 0;
-  opacity: 0.5;
+  opacity: 0.8;
 }
 
 /* --------------------------------------------------------------------------
-   Day Divider Rule — "— MONDAY —"
+   Day Divider Rule: MONDAY, TUESDAY, etc.
    -------------------------------------------------------------------------- */
 .day-divider {
   display: flex;
@@ -82,7 +82,7 @@ body.week-view {
 }
 
 /* --------------------------------------------------------------------------
-   Polaroid Card (weekly view) — big photo, text caption below
+   Polaroid Card (weekly view): big photo, text caption below
    -------------------------------------------------------------------------- */
 .polaroid-card {
   position: relative;
@@ -129,7 +129,7 @@ body.week-view {
   user-select: none;
 }
 
-/* Caption area — the thick white polaroid bottom */
+/* Caption area: the thick white polaroid bottom */
 .polaroid-caption {
   padding: 12px 6px 14px;
   text-align: center;
@@ -241,5 +241,430 @@ body.week-view {
     box-shadow: none !important;
     border: 1px solid #e7e5e4 !important;
     border-left: 2px solid #991b1b !important;
+  }
+}
+
+/* ==========================================================================
+   True US Letter Scrapbook Sheet (8.5in x 11in)
+   Exact match to the Reference Implementation
+   ========================================================================== */
+
+/* Fixed US Letter Canvas (8.5in x 11in) */
+.sheet {
+  width: 8.5in;
+  height: 11in;
+  max-width: 8.5in;
+  background: #fbf7ee;
+  padding: 0.32in 0.38in 0.28in 0.38in;
+  box-shadow: 0 12px 35px rgba(0, 0, 0, 0.18);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  position: relative;
+  margin: 0 auto;
+  font-family: 'Special Elite', monospace;
+  color: #2b2b2b;
+  box-sizing: border-box;
+}
+
+@page {
+  size: letter portrait;
+  margin: 0;
+}
+
+@media print {
+  body.week-view {
+    background: none !important;
+    padding: 0 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .sheet {
+    box-shadow: none !important;
+    width: 100% !important;
+    height: 100vh !important;
+    max-width: none !important;
+    padding: 0.32in 0.38in 0.28in 0.38in !important;
+    margin: 0 !important;
+  }
+}
+
+/* Masthead */
+.sheet-masthead {
+  border-bottom: 2px dashed #9ca3af;
+  padding-bottom: 4px;
+  margin-bottom: 5px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+}
+
+.masthead-title h1 {
+  font-family: 'Playfair Display', serif;
+  font-size: 21px;
+  letter-spacing: 0.5px;
+  color: #1f2937;
+  line-height: 1.1;
+  font-weight: 700;
+  margin: 0;
+}
+
+.masthead-title span {
+  font-size: 8.5px;
+  letter-spacing: 1.8px;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: #6b7280;
+  display: block;
+}
+
+.masthead-meta {
+  text-align: right;
+  font-size: 9px;
+  color: #6b7280;
+  line-height: 1.35;
+  font-family: 'Special Elite', monospace;
+}
+
+.masthead-meta strong {
+  color: #111827;
+  font-size: 10px;
+}
+
+/* Scripture Reflection Strip */
+.scripture-strip {
+  background: #efe8db;
+  border-left: 3px solid #78350f;
+  border-radius: 0 3px 3px 0;
+  padding: 4px 8px;
+  margin-bottom: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 8.8px;
+  line-height: 1.25;
+}
+
+.scripture-quote {
+  font-family: 'Playfair Display', serif;
+  font-style: italic;
+  color: #374151;
+  max-width: 78%;
+}
+
+.scripture-ref {
+  font-size: 7.5px;
+  font-weight: 700;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: #78350f;
+  text-align: right;
+}
+
+/* ========================================================
+   Adaptive Justified Rows Scrapbook Layout (Gapless, Aspect-Ratio Locked)
+   ======================================================== */
+.scrapbook-adaptive-container {
+  flex: 1 1 0%;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  justify-content: space-between;
+}
+
+.scrapbook-row {
+  display: flex;
+  gap: 7px;
+  width: 100%;
+  min-height: 0;
+  align-items: stretch;
+}
+
+.polaroid-card {
+  background: #ffffff;
+  border: 1px solid #dfd8cc;
+  border-radius: 2px;
+  padding: 4px 4px 5px 4px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  box-sizing: border-box;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.polaroid-card:hover {
+  box-shadow: 0 5px 12px rgba(0, 0, 0, 0.12);
+  border-color: #cbd5e1;
+}
+
+.polaroid-card .photo-frame {
+  flex: 1 1 0%;
+  min-height: 0;
+  width: 100%;
+  background-color: #f8fafc;
+  border-radius: 1px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.polaroid-card .photo-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain; /* Full uncropped frame preserved */
+  display: block;
+}
+
+.polaroid-card .polaroid-chin {
+  margin-top: 3px;
+  padding: 2px 2px 0 2px;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5px;
+  flex-shrink: 0;
+  border-top: 1px solid #f1f5f9;
+}
+
+.polaroid-card .chin-badge {
+  font-family: 'Special Elite', monospace;
+  font-size: 8px;
+  font-weight: 700;
+  color: #1e293b;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.polaroid-card .chin-time {
+  font-family: 'Special Elite', monospace;
+  font-size: 7px;
+  color: #64748b;
+  margin-left: 2px;
+  white-space: nowrap;
+}
+
+.polaroid-card .chin-caption {
+  font-family: 'Caveat', cursive;
+  font-size: 12px;
+  line-height: 1;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+  flex: 1;
+  min-width: 0;
+}
+
+/* 12-Column x 12-Row Bento Grid */
+.scrapbook-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  grid-template-rows: repeat(12, 1fr);
+  gap: 7px;
+  min-height: 0;
+}
+
+/* Polaroid Frame */
+.polaroid {
+  background: #ffffff;
+  border: 1px solid #dfd8cc;
+  border-radius: 2px;
+  padding: 5px 5px 6px 5px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.08);
+  min-height: 0;
+  position: relative;
+  cursor: pointer;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.polaroid:hover {
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.14);
+}
+
+/* Masking Tape Accent */
+.tape {
+  position: absolute;
+  top: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 12px;
+  background: rgba(229, 221, 196, 0.78);
+  border-radius: 1px;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+  z-index: 2;
+}
+
+/* Photo Frame inside Polaroid */
+.photo-frame {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 1px;
+  background-color: #e5e7eb;
+  position: relative;
+}
+
+.photo-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Polaroid Bottom Chin with Handwritten Details */
+.polaroid-chin {
+  margin-top: 5px;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.chin-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 7.5px;
+  color: #6b7280;
+  font-family: 'Special Elite', monospace;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.chin-header strong {
+  color: #1f2937;
+}
+
+.chin-caption {
+  font-family: 'Caveat', cursive;
+  font-size: 13.5px;
+  line-height: 1.1;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+/* Natural Scrapbook Rotations */
+.tilt-left  { transform: rotate(-0.7deg); }
+.tilt-right { transform: rotate(0.8deg); }
+.tilt-subtle { transform: rotate(-0.3deg); }
+
+/* Grid Coordinates (Mon-Sun) */
+.cell-mon { grid-column: span 6; grid-row: span 4; }
+.cell-tue { grid-column: span 6; grid-row: span 4; }
+
+.cell-wed { grid-column: span 4; grid-row: span 5; }
+.cell-thu { grid-column: span 4; grid-row: span 5; }
+.cell-fri { grid-column: span 4; grid-row: span 5; }
+
+.cell-sat { grid-column: span 6; grid-row: span 3; }
+.cell-sun { grid-column: span 6; grid-row: span 3; }
+
+/* Split-Row Layout for Sat & Sun to Preserve Full Photo Details */
+.cell-sat, .cell-sun {
+  flex-direction: row;
+  gap: 7px;
+  padding: 5px 6px;
+}
+.cell-sat .photo-frame, .cell-sun .photo-frame {
+  width: 48%;
+  height: 100%;
+}
+.cell-sat .polaroid-chin, .cell-sun .polaroid-chin {
+  width: 52%;
+  margin-top: 0;
+  justify-content: center;
+}
+.cell-sat .chin-caption, .cell-sun .chin-caption {
+  white-space: normal;
+  font-size: 13px;
+}
+
+/* Page Footer */
+.sheet-footer {
+  display: flex;
+  justify-content: space-between;
+  font-size: 8px;
+  color: #9ca3af;
+  margin-top: 5px;
+  padding-top: 3px;
+  border-top: 1px solid #e5e7eb;
+  letter-spacing: 0.5px;
+  font-family: 'Special Elite', monospace;
+}
+
+/* Mobile & Tablet Scaled Layout */
+@media screen and (max-width: 860px) {
+  .sheet {
+    width: 100%;
+    max-width: 100%;
+    height: auto;
+    min-height: 850px;
+    padding: 16px 12px 14px 12px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+  }
+  .scrapbook-grid {
+    gap: 5px;
+    height: 700px;
+  }
+  .tape {
+    width: 32px;
+    height: 9px;
+  }
+  .chin-caption {
+    font-size: 11px;
+  }
+  .cell-sat .chin-caption, .cell-sun .chin-caption {
+    font-size: 10.5px;
+  }
+}
+
+@media screen and (max-width: 540px) {
+  .scrapbook-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    height: auto;
+  }
+  .sheet {
+    height: auto;
+    min-height: 0;
+  }
+  .polaroid {
+    transform: none !important;
+  }
+  .cell-sat, .cell-sun {
+    flex-direction: column;
+  }
+  .cell-sat .photo-frame, .cell-sun .photo-frame {
+    width: 100%;
+    height: 200px;
+  }
+  .cell-sat .polaroid-chin, .cell-sun .polaroid-chin {
+    width: 100%;
+    margin-top: 5px;
+  }
+  .photo-frame {
+    height: 220px;
   }
 }

@@ -46,6 +46,17 @@
     }
   };
 
+  // Dynamic natural aspect ratio sync for Appendix photo plates
+  window.autoAdjustAppendixTile = function (img) {
+    if (!img || !img.naturalWidth || !img.naturalHeight) return;
+    const ratio = img.naturalWidth / img.naturalHeight;
+    const tile = img.closest('.appendix-row-tile');
+    if (!tile) return;
+
+    tile.style.flex = `${ratio} ${ratio} 0%`;
+    tile.style.aspectRatio = `${img.naturalWidth} / ${img.naturalHeight}`;
+  };
+
   // Weekly plates collection for interactive lightbox
   window.BOOK_WEEKLY_PLATES = [];
 
@@ -67,6 +78,61 @@
     }
   };
 
+  function optimizeWeeklyJustifiedRows(photos) {
+    const splits = [[2, 3, 2], [3, 2, 2], [2, 2, 3]];
+    let best = null;
+    let minVar = Infinity;
+
+    function combinations(arr, k) {
+      if (k === 0) return [[]];
+      if (arr.length === 0) return [];
+      const [head, ...tail] = arr;
+      const withHead = combinations(tail, k - 1).map(c => [head, ...c]);
+      const withoutHead = combinations(tail, k);
+      return [...withHead, ...withoutHead];
+    }
+
+    function getPartitions(items, sizes) {
+      if (sizes.length === 1) return [[items]];
+      const [s, ...rest] = sizes;
+      const res = [];
+      const comb = combinations(items, s);
+      for (const c of comb) {
+        const remaining = items.filter(x => !c.includes(x));
+        const sub = getPartitions(remaining, rest);
+        for (const sPart of sub) {
+          res.push([c, ...sPart]);
+        }
+      }
+      return res;
+    }
+
+    for (const split of splits) {
+      const parts = getPartitions(photos, split);
+      for (const p of parts) {
+        const sums = p.map(row => row.reduce((acc, x) => acc + (x.aspectRatio || 0.75), 0));
+        const mean = sums.reduce((a, b) => a + b, 0) / 3;
+        const variance = sums.reduce((a, b) => a + Math.pow(b - mean, 2), 0);
+
+        let inversions = 0;
+        const flattened = p.flat();
+        for (let i = 0; i < flattened.length; i++) {
+          for (let j = i + 1; j < flattened.length; j++) {
+            if (photos.indexOf(flattened[i]) > photos.indexOf(flattened[j])) {
+              inversions++;
+            }
+          }
+        }
+        const score = variance + inversions * 0.08;
+        if (score < minVar) {
+          minVar = score;
+          best = p;
+        }
+      }
+    }
+    return best || [photos.slice(0, 2), photos.slice(2, 5), photos.slice(5)];
+  }
+
   async function loadCompleteBook() {
     const container = document.getElementById('bookWeeklyChapters');
     const loadingState = document.getElementById('bookLoadingState');
@@ -77,20 +143,54 @@
 
     try {
       let weeks = [];
+      let isFullBookBatch = false;
+
+      // SWR: Instant local cache render if available
       try {
-        const res = await fetch('/api/weeks');
-        if (res.ok) {
-          const data = await res.json();
-          weeks = data.weeks || [];
+        const cached = localStorage.getItem('gdv_cached_book');
+        if (cached) {
+          const cachedData = JSON.parse(cached);
+          if (Array.isArray(cachedData) && cachedData.length > 0) {
+            weeks = cachedData;
+            isFullBookBatch = true;
+          }
         }
       } catch (_) {}
 
+      // 1. Batch book endpoint (instant compilation in 1 request)
+      try {
+        const bookRes = await fetch('/api/book');
+        if (bookRes.ok) {
+          const bookData = await bookRes.json();
+          if (Array.isArray(bookData.weeks) && bookData.weeks.length > 0) {
+            weeks = bookData.weeks;
+            isFullBookBatch = true;
+            try {
+              localStorage.setItem('gdv_cached_book', JSON.stringify(weeks));
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+
+      // 2. Fallback to /api/weeks
+      if (!weeks || weeks.length === 0) {
+        try {
+          const res = await fetch('/api/weeks');
+          if (res.ok) {
+            const data = await res.json();
+            weeks = data.weeks || [];
+          }
+        } catch (_) {}
+      }
+
+      // 3. Fallback to sample payload if still empty
       if (!weeks || weeks.length === 0) {
         try {
           const sampleRes = await fetch('/sample-data/sample-payload.json');
           if (sampleRes.ok) {
             const sample = await sampleRes.json();
             weeks = [sample];
+            isFullBookBatch = true;
           }
         } catch (_) {}
       }
@@ -174,7 +274,8 @@
           </section>
         `;
       } else {
-        const sortedWeeks = [...weeks].sort((a, b) => new Date(a.publishedAt) - new Date(b.publishedAt));
+        const filteredWeeks = (weeks || []).filter(w => !w.slug || !w.slug.startsWith('test-'));
+        const sortedWeeks = [...filteredWeeks].sort((a, b) => new Date(a.publishedAt) - new Date(b.publishedAt));
 
         // 1. Render Table of Contents Items
         if (tocDynamic) {
@@ -198,22 +299,29 @@
           }).join('');
         }
 
-        // 2. Fetch Detailed Week Data & Render into WYSIWYG Book Sheets
+        // 2. Fetch Detailed Week Data (Parallel or Pre-compiled Batch) & Render into WYSIWYG Book Sheets
+        const detailedWeeks = isFullBookBatch
+          ? sortedWeeks
+          : await Promise.all(
+              sortedWeeks.map(async (w) => {
+                if (Array.isArray(w.entries) && w.entries.length > 0) return w;
+                try {
+                  const detailRes = await fetch(`/api/weeks/${encodeURIComponent(w.slug || w.id)}`);
+                  if (detailRes.ok) {
+                    const detailData = await detailRes.json();
+                    if (detailData && detailData.week) {
+                      return detailData.week;
+                    }
+                  }
+                } catch (_) {}
+                return w;
+              })
+            );
+
         let chaptersHtml = '';
 
-        for (let i = 0; i < sortedWeeks.length; i++) {
-          const w = sortedWeeks[i];
-          let weekDetails = w;
-
-          try {
-            const detailRes = await fetch(`/api/weeks/${encodeURIComponent(w.slug || w.id)}`);
-            if (detailRes.ok) {
-              const detailData = await detailRes.json();
-              if (detailData && detailData.week) {
-                weekDetails = detailData.week;
-              }
-            }
-          } catch (_) {}
+        for (let i = 0; i < detailedWeeks.length; i++) {
+          const weekDetails = detailedWeeks[i];
 
           const pDayDate = weekDetails.publishedAt
             ? new Date(weekDetails.publishedAt).toLocaleDateString('en-US', {
@@ -230,145 +338,182 @@
 
           const verse = weekDetails.verse;
           const hasVerse = Boolean(verse && (verse.reference || verse.text));
-          const chapId = `chapter-week-${w.slug || i + 1}`;
+          const chapId = `chapter-week-${weekDetails.slug || i + 1}`;
           const chapNum = String(i + 2).padStart(2, '0');
+          const photoPageNum = String(runningPageNum++).padStart(2, '0');
 
-          const pageNum = String(runningPageNum++).padStart(2, '0');
+          const standardDays = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+          const sevenDays = standardDays.map((stdDay, eIdx) => {
+            const found = entries.find((e, rawIdx) => {
+              const clean = cleanBookDayName(e.day, rawIdx).toLowerCase();
+              return clean.includes(stdDay) || (stdDay === 'wednesday' && clean.includes('wed')) || (stdDay === 'thursday' && clean.includes('thu'));
+            }) || entries[eIdx];
 
-          chaptersHtml += `
-            <section id="${chapId}" class="book-sheet">
-              <!-- Pinned Sheet Header -->
-              <div class="sheet-header">
-                <div>
-                  <span class="font-mono text-[10px] uppercase font-bold tracking-widest text-stone-400">Chapter ${chapNum} • Field Letter & Weekly Journal</span>
-                  <h2 class="font-serif text-xl sm:text-2xl font-bold text-stone-900 mt-0.5 truncate max-w-xl">
-                    ${escapeHtml(weekDetails.title || `Weekly Letter #${i + 1}`)}
-                  </h2>
+            const dayName = stdDay.charAt(0).toUpperCase() + stdDay.slice(1);
+            if (found) {
+              const cleanText = cleanBookEntryText(found.text);
+              const hasImg = Boolean(found.image || found.cdnImage || found.imageFilename);
+              let imgSrc = found.image || (found.imageFilename ? `/vault/gallery/photos/${found.imageFilename}` : (found.cdnImage || ''));
+              let cdnFallback = '';
+              let legacyCdn = '';
+
+              if (found.imageFilename) {
+                cdnFallback = `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/vault/gallery/photos/${found.imageFilename}`;
+                legacyCdn = `https://cdn.jsdelivr.net/gh/AllensCreations/gmail-diary-vault@main/vault/gallery/photos/${found.imageFilename}`;
+              }
+
+              let plateIdx = -1;
+              if (hasImg) {
+                plateIdx = window.BOOK_WEEKLY_PLATES.length;
+                window.BOOK_WEEKLY_PLATES.push({
+                  src: imgSrc,
+                  fallback: cdnFallback,
+                  legacyCdnSrc: legacyCdn,
+                  title: `${dayName} • Chapter ${chapNum}`,
+                  category: 'Weekly Missionary Journal',
+                  capturedDate: found.date || pDayDate,
+                  capturedTime: found.time || '12:00 PHT',
+                  archivalStamp: `${dayName} • ${found.time || '2026'}`,
+                  caption: cleanText || `${dayName} field reflection from Negros Oriental.`
+                });
+              }
+
+              const aspectRatio = (found && (found.aspectRatio || (found.width && found.height ? found.width / found.height : 0.75))) || 0.75;
+
+              return {
+                day: dayName,
+                dayKey: stdDay,
+                text: cleanText || `${dayName} missionary service and field work in Dumaguete.`,
+                hasImg,
+                imgSrc,
+                cdnFallback,
+                legacyCdn,
+                plateIdx,
+                aspectRatio,
+                time: found.time || '12:00 PHT'
+              };
+            } else {
+              return {
+                day: dayName,
+                dayKey: stdDay,
+                text: `${dayName} companion study and missionary work.`,
+                hasImg: false,
+                imgSrc: '',
+                cdnFallback: '',
+                legacyCdn: '',
+                plateIdx: -1,
+                aspectRatio: 0.75,
+                time: '12:00 PHT'
+              };
+            }
+          });
+
+          // 1:1 Square Photo Grid: 7 Daily Photos + 1 Weekly Scripture Reflection Plate (Flush 4x2 Grid)
+          const dailyCardsHtml = sevenDays.map((entry) => {
+            const shortText = entry.text.length > 70 ? entry.text.slice(0, 70).trimEnd() + '…' : entry.text;
+            return `
+              <article
+                class="weekly-grid-card"
+                ${entry.hasImg ? `onclick="openWeeklyPlate(${entry.plateIdx})"` : ''}
+                title="${escapeAttr(entry.day)} Reflection (Click to zoom)"
+              >
+                <div class="photo-frame-square">
+                  ${entry.hasImg ? `
+                    <img
+                      src="${escapeAttr(entry.imgSrc)}"
+                      alt="${escapeAttr(entry.day)} Plate"
+                      class="w-full h-full object-cover block"
+                      loading="eager"
+                      decoding="async"
+                      onerror="handleBookImgError(this, '${escapeAttr(entry.cdnFallback)}', '${escapeAttr(entry.legacyCdn)}')"
+                    />
+                  ` : `
+                    <div class="flex items-center justify-center h-full text-[8px] font-mono text-stone-400">Plate Pending</div>
+                  `}
                 </div>
-                <div class="font-mono text-xs text-stone-500 text-right shrink-0">
-                  <span class="block text-stone-700 font-medium">${escapeHtml(pDayDate)}</span>
-                  <span class="text-[10px] text-stone-400 font-normal">Dumaguete City, Negros Oriental</span>
+                <div class="weekly-card-chin">
+                  <div class="flex items-baseline justify-between gap-1 shrink-0">
+                    <strong class="chin-badge font-mono text-[8.5px] font-bold text-red-900 uppercase tracking-wide">${entry.day.slice(0, 3).toUpperCase()}</strong>
+                    <span class="chin-time font-mono text-[7px] text-stone-400">${escapeHtml(entry.time)}</span>
+                  </div>
+                  <p class="font-sans text-[8.5px] sm:text-[9px] text-stone-700 leading-snug line-clamp-3 overflow-hidden text-left" title="${escapeAttr(entry.text)}">
+                    ${escapeHtml(shortText)}
+                  </p>
+                </div>
+              </article>
+            `;
+          }).join('');
+
+          // 8th Slot: Weekly Scripture Reflection Plate (completes the 4x2 grid seamlessly)
+          const scriptureCardHtml = `
+            <article class="weekly-grid-card weekly-scripture-seal-card">
+              <div class="scripture-seal-frame">
+                <div class="font-mono text-[7.5px] font-bold uppercase tracking-widest text-stone-400">
+                  Weekly Reflection
+                </div>
+                <p class="font-serif italic text-[8.5px] sm:text-[9px] text-stone-800 leading-relaxed line-clamp-4">
+                  “${escapeHtml(verse.text || 'In his strength I can do all things.')}”
+                </p>
+                <div class="font-mono text-[7.5px] text-red-900 font-bold uppercase tracking-wider">
+                  ${escapeHtml(verse.reference || 'Dumaguete Mission')}
                 </div>
               </div>
-
-              <!-- Pinned Sheet Content (1 Week per 8.5x11in Sheet: Top Scripture, Daily Diary Log, Bottom 7-Photo Gallery) -->
-              <div class="sheet-content flex flex-col justify-between overflow-hidden">
-                
-                <!-- 1. Top Scripture Reflection Banner -->
-                ${hasVerse ? `
-                  <div class="avoid-break px-3 py-2 bg-stone-50 border-l-3 border-l-red-800 border border-stone-200 rounded shrink-0 mb-2">
-                    <div class="flex items-center justify-between text-[9px] font-mono uppercase font-bold tracking-wider text-red-800 mb-0.5">
-                      <span>Scripture Reflection • ${escapeHtml(verse.reference || '')}</span>
-                      <span class="text-stone-400 font-normal">Philippines Dumaguete Mission</span>
-                    </div>
-                    <blockquote class="font-serif italic text-stone-800 text-xs sm:text-[12.5px] leading-snug">
-                      “${escapeHtml(verse.text || '')}”
-                    </blockquote>
-                  </div>
-                ` : ''}
-
-                <!-- 2. Mid: Daily Missionary Diary Logs (Clean 2-Column Ledger) -->
-                <div class="diary-days-grid grid grid-cols-2 gap-x-4 gap-y-2 border border-stone-200 bg-stone-50/50 rounded p-2.5 shrink-0 mb-2.5">
-                  ${entries.slice(0, 7).map((entry, eIdx) => {
-                    const dayClean = cleanBookDayName(entry.day, eIdx);
-                    const cleanText = cleanBookEntryText(entry.text);
-                    const timeStamp = entry.time || (entry.archivalStamp ? entry.archivalStamp.split('•')[1]?.trim() : '') || '12:00 PHT';
-                    return `
-                      <div class="diary-day-entry min-w-0 border-b border-stone-200/60 pb-1.5 last:border-b-0">
-                        <div class="flex items-baseline justify-between gap-1 mb-0.5">
-                          <span class="font-mono text-[10px] font-bold uppercase tracking-wider text-stone-900 flex items-center gap-1 truncate">
-                            <span class="w-1.5 h-1.5 rounded-full bg-red-800 shrink-0"></span>
-                            <span>${escapeHtml(dayClean)}</span>
-                            ${entry.date ? `<span class="text-stone-400 font-normal text-[9px]">(${escapeHtml(entry.date)})</span>` : ''}
-                          </span>
-                          <span class="font-mono text-[8.5px] text-stone-500 uppercase shrink-0">
-                            ${escapeHtml(timeStamp)}
-                          </span>
-                        </div>
-                        <p class="font-sans text-[11px] leading-[1.38] text-stone-700 line-clamp-3">
-                          ${escapeHtml(cleanText || 'Field work and missionary service in Dumaguete.')}
-                        </p>
-                      </div>
-                    `;
-                  }).join('')}
+              <div class="weekly-card-chin">
+                <div class="flex items-baseline justify-between gap-1 shrink-0">
+                  <strong class="chin-badge font-mono text-[8.5px] font-bold text-red-900 uppercase tracking-wide">REF</strong>
+                  <span class="chin-time font-mono text-[7px] text-stone-400">P-DAY</span>
                 </div>
+                <p class="font-sans text-[8px] sm:text-[8.5px] text-stone-600 leading-snug line-clamp-2 overflow-hidden text-left">
+                  Weekly spiritual study &amp; testimony from the Dumaguete Mission.
+                </p>
+              </div>
+            </article>
+          `;
 
-                <!-- 3. Bottom: 7-Photo Mini-Gallery Grid (1 Week 7 Photos Strip) -->
-                <div class="weekly-photos-section flex-1 min-h-0 flex flex-col justify-end">
-                  <div class="flex items-center justify-between pb-1 border-b border-stone-200 mb-1.5 shrink-0">
-                    <span class="font-mono text-[9px] uppercase font-bold tracking-widest text-stone-500">
-                      Weekly Field Plates • 7-Day Photographic Sequence
-                    </span>
-                    <span class="font-mono text-[9px] text-stone-400">
-                      Authentic Aspect Ratios • Click to Zoom
-                    </span>
+          const weekly8GridHtml = `
+            <div class="weekly-8grid-container">
+              ${dailyCardsHtml}
+              ${scriptureCardHtml}
+            </div>
+          `;
+
+          // Single Unified Weekly Chapter Sheet (Photos + Full Journal Text Combined on 1 Page)
+          chaptersHtml += `
+            <section id="${chapId}" class="book-sheet sheet sheet-photo-page">
+              <!-- Masthead -->
+              <header class="sheet-masthead">
+                <div class="masthead-title">
+                  <span>Chapter ${chapNum} • Field Letter &amp; Weekly Journal</span>
+                  <h1>${escapeHtml(weekDetails.title || `Weekly Letter #${i + 1}`)}</h1>
+                </div>
+                <div class="masthead-meta">
+                  <strong>${escapeHtml(pDayDate)}</strong><br>
+                  Dumaguete City, Negros Oriental
+                </div>
+              </header>
+
+              <!-- Scripture Quote -->
+              ${hasVerse ? `
+                <div class="scripture-strip">
+                  <div class="scripture-quote">
+                    “${escapeHtml(verse.text || '')}”
                   </div>
-
-                  <!-- 7 Photos Row / Compact Grid -->
-                  <div class="grid grid-cols-7 gap-1.5 h-full max-h-[175px] items-stretch">
-                    ${entries.slice(0, 7).map((entry, eIdx) => {
-                      const dayClean = cleanBookDayName(entry.day, eIdx);
-                      const hasImg = Boolean(entry.image || entry.cdnImage);
-                      let imgSrc = entry.cdnImage || entry.image || '';
-                      let cdnFallback = '';
-                      let legacyCdn = '';
-
-                      if (entry.imageFilename) {
-                        cdnFallback = `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/vault/gallery/photos/${entry.imageFilename}`;
-                        legacyCdn = `https://cdn.jsdelivr.net/gh/AllensCreations/gmail-diary-vault@main/vault/gallery/photos/${entry.imageFilename}`;
-                      }
-
-                      let weeklyPlateIdx = -1;
-                      if (hasImg) {
-                        weeklyPlateIdx = window.BOOK_WEEKLY_PLATES.length;
-                        window.BOOK_WEEKLY_PLATES.push({
-                          src: imgSrc,
-                          fallback: cdnFallback,
-                          legacyCdnSrc: legacyCdn,
-                          title: `${dayClean} • Chapter ${chapNum}`,
-                          category: 'Weekly Missionary Journal',
-                          capturedDate: entry.date || '2026',
-                          capturedTime: entry.time || '12:07 PM',
-                          archivalStamp: `${dayClean} • ${entry.time || '2026'}`,
-                          caption: cleanBookEntryText(entry.text) || 'Weekly field reflection from Negros Oriental.'
-                        });
-                      }
-
-                      return `
-                        <div
-                          class="weekly-grid-polaroid group flex flex-col justify-between bg-white border border-stone-200 rounded-xs p-1 shadow-2xs cursor-pointer hover:border-stone-400 transition"
-                          ${hasImg ? `onclick="openWeeklyPlate(${weeklyPlateIdx})"` : ''}
-                          title="${escapeAttr(dayClean)} Plate (Click to zoom)"
-                        >
-                          <div class="weekly-polaroid-img-wrap flex-1 min-h-0 bg-stone-900 rounded-2xs overflow-hidden flex items-center justify-center">
-                            ${hasImg ? `
-                              <img
-                                src="${escapeAttr(imgSrc)}"
-                                alt="${escapeAttr(dayClean)} Plate"
-                                class="w-full h-full object-cover group-hover:scale-103 transition duration-150 block"
-                                loading="eager"
-                                decoding="async"
-                                onerror="handleBookImgError(this, '${escapeAttr(cdnFallback)}', '${escapeAttr(legacyCdn)}')"
-                              />
-                            ` : `
-                              <div class="text-[8px] font-mono text-stone-500 text-center px-1">Plate Pending</div>
-                            `}
-                          </div>
-                          <div class="pt-1 text-center font-mono text-[8px] font-bold text-stone-700 uppercase truncate">
-                            ${escapeHtml(dayClean.slice(0, 3))}
-                          </div>
-                        </div>
-                      `;
-                    }).join('')}
+                  <div class="scripture-ref">
+                    ${escapeHtml(verse.reference || '')}<br>
+                    Dumaguete Mission
                   </div>
                 </div>
+              ` : ''}
 
+              <!-- 8-Slot Square Photo Grid (1:1 Ratio, Flush 4x2 Layout) -->
+              <div class="scrapbook-adaptive-container">
+                ${weekly8GridHtml}
               </div>
 
               <!-- Pinned Sheet Footer -->
               <div class="sheet-footer">
                 <span>Elder Salviejo • Philippines Dumaguete Mission</span>
-                <span>Page ${pageNum}</span>
+                <span>Page ${photoPageNum}</span>
               </div>
             </section>
           `;
@@ -675,7 +820,7 @@
     return `
       <div
         class="appendix-row-tile group cursor-pointer"
-        style="flex: ${ratio} ${ratio} 0%;"
+        style="flex: ${ratio} ${ratio} 0%; aspect-ratio: ${ratio};"
         onclick="openAppendixPlate(${globalIndex})"
         title="Plate #${shotNumber} (Click to inspect in ratio-locked zoom lightbox)"
       >
@@ -685,6 +830,7 @@
           class="book-plate-img"
           loading="eager"
           decoding="async"
+          onload="autoAdjustAppendixTile(this)"
           onerror="handleBookImgError(this, '${escapeAttr(cdnFallback)}', '${escapeAttr(legacyCdn)}')"
         />
 

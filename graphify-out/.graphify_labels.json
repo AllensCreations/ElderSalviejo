@@ -7,10 +7,10 @@
   "5": "Data Flow Architecture",
   "6": "js/gallery.js",
   "7": "Step-by-Step Setup in the Dummy Account",
-  "8": "js/index.js",
+  "8": "index.js",
   "9": "lightbox.js",
   "10": "scriptures.js",
-  "11": "encouragements.js",
+  "11": "ingest.js",
   "12": "test-receiver.js",
   "13": "week.js",
   "14": "manifest.json",
@@ -22,5 +22,8 @@
   "20": "sw.js",
   "21": "tailwind.config.js",
   "22": "Cloudflare Email Routing & Worker Trigger Guide",
-  "23": "fetch"
+  "23": "fetch",
+  "24": "Frontend Design",
+  "25": "build-pdf.py",
+  "26": "ref_libsql_client_web"
 }
