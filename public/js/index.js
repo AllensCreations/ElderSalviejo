@@ -238,7 +238,7 @@ function renderWeeks(weeks) {
         return `
           <div class="relative w-9 h-9 sm:w-11 sm:h-11 rounded border border-stone-200 bg-stone-100 overflow-hidden shrink-0 group/thumb shadow-2xs" title="${escapeHtml(e.day || 'Day ' + (idx + 1))}: ${escapeHtml(e.text ? e.text.slice(0, 60) : '')}">
             ${thumb ? `
-              <img src="${thumb}" alt="${escapeHtml(e.day || 'Plate')}" class="w-full h-full object-cover group-hover/thumb:scale-110 transition duration-200" loading="lazy" />
+              <img src="${thumb}" alt="${escapeHtml(e.day || 'Plate')}" class="w-full h-full object-contain" loading="lazy" />
             ` : `
               <div class="w-full h-full flex items-center justify-center font-mono text-[8px] text-stone-400">P</div>
             `}
@@ -260,12 +260,12 @@ function renderWeeks(weeks) {
 
           <!-- Left: photo preview (full-height, flush edge) -->
           ${w.previewImage ? `
-            <div class="relative shrink-0 sm:w-40 md:w-44 overflow-hidden rounded-l-md bg-stone-900">
+            <div class="relative shrink-0 sm:w-40 md:w-44 overflow-hidden rounded-l-md bg-stone-100">
               <img
                 src="${escapeHtml(w.previewImage)}"
                 alt="Week ${weekNum} preview"
                 loading="lazy"
-                class="w-full h-full object-cover min-h-[120px] sm:min-h-[160px] transition duration-200"
+                class="w-full h-full object-contain min-h-[120px] sm:min-h-[160px]"
               />
               <!-- Week badge over photo -->
               <span class="absolute top-3 left-3 font-mono text-[10px] font-bold bg-stone-900/80 text-stone-100 px-2 py-0.5 rounded tracking-widest uppercase">

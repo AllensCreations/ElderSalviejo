@@ -353,13 +353,17 @@
             if (found) {
               const cleanText = cleanBookEntryText(found.text);
               const hasImg = Boolean(found.image || found.cdnImage || found.imageFilename);
-              let imgSrc = found.image || (found.imageFilename ? `/vault/gallery/photos/${found.imageFilename}` : (found.cdnImage || ''));
+              const entryIndex = entries.indexOf(found);
+              const archivedImage = found.archivedImage || window.getArchivedPhotoPath(weekDetails.slug, found, entryIndex);
+              let imgSrc = archivedImage || found.cdnImage || found.image || '';
+              const photoPath = archivedImage.replace(/^\/+/, '');
+              const time = window.getPhotoCaptureTime(found);
               let cdnFallback = '';
               let legacyCdn = '';
 
-              if (found.imageFilename) {
-                cdnFallback = `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/vault/gallery/photos/${found.imageFilename}`;
-                legacyCdn = `https://cdn.jsdelivr.net/gh/AllensCreations/gmail-diary-vault@main/vault/gallery/photos/${found.imageFilename}`;
+              if (photoPath) {
+                cdnFallback = `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/${photoPath}`;
+                legacyCdn = `https://cdn.jsdelivr.net/gh/AllensCreations/gmail-diary-vault@main/${photoPath}`;
               }
 
               let plateIdx = -1;
@@ -372,8 +376,8 @@
                   title: `${dayName} • Chapter ${chapNum}`,
                   category: 'Weekly Missionary Journal',
                   capturedDate: found.date || pDayDate,
-                  capturedTime: found.time || '12:00 PHT',
-                  archivalStamp: `${dayName} • ${found.time || '2026'}`,
+                  capturedTime: time,
+                  archivalStamp: found.archivalStamp || found.capturedDateTime || [dayName, time].filter(Boolean).join(' • '),
                   caption: cleanText || `${dayName} field reflection from Negros Oriental.`
                 });
               }
@@ -390,7 +394,7 @@
                 legacyCdn,
                 plateIdx,
                 aspectRatio,
-                time: found.time || '12:00 PHT'
+                time
               };
             } else {
               return {
@@ -403,7 +407,7 @@
                 legacyCdn: '',
                 plateIdx: -1,
                 aspectRatio: 0.75,
-                time: '12:00 PHT'
+                time: ''
               };
             }
           });
@@ -422,7 +426,7 @@
                     <img
                       src="${escapeAttr(entry.imgSrc)}"
                       alt="${escapeAttr(entry.day)} Plate"
-                      class="w-full h-full object-cover block"
+                      class="w-full h-full object-contain block"
                       loading="eager"
                       decoding="async"
                       onerror="handleBookImgError(this, '${escapeAttr(entry.cdnFallback)}', '${escapeAttr(entry.legacyCdn)}')"

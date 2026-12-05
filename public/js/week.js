@@ -187,17 +187,21 @@ function renderWeek(week) {
 
     const dayName = stdDay.charAt(0).toUpperCase() + stdDay.slice(1);
     if (found) {
+      const photoIndex = rawEntries.indexOf(found);
+      const archivedImage = found.archivedImage || window.getArchivedPhotoPath(week.slug, found, photoIndex);
+      const photoPath = archivedImage.replace(/^\/+/, '');
+      const time = window.getPhotoCaptureTime(found);
       return {
         day: dayName,
         dayKey: stdDay,
         text: cleanEntryText(found.text) || `${dayName} field reflections and missionary service in Dumaguete.`,
-        image: found.image || (found.imageFilename ? `/vault/gallery/photos/${found.imageFilename}` : (found.cdnImage || null)),
-        cdnFallback: found.imageFilename ? `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/vault/gallery/photos/${found.imageFilename}` : '',
-        legacyCdn: found.imageFilename ? `https://cdn.jsdelivr.net/gh/AllensCreations/gmail-diary-vault@main/vault/gallery/photos/${found.imageFilename}` : '',
+        image: archivedImage || found.cdnImage || found.image || null,
+        cdnFallback: photoPath ? `https://cdn.jsdelivr.net/gh/AllensCreations/ElderSalviejo@main/${photoPath}` : '',
+        legacyCdn: photoPath ? `https://cdn.jsdelivr.net/gh/AllensCreations/gmail-diary-vault@main/${photoPath}` : '',
         aspectRatio: (found && (found.aspectRatio || (found.width && found.height ? found.width / found.height : 0.75))) || 0.75,
-        time: found.time || '12:00 PHT',
+        time,
         date: found.date || '',
-        archivalStamp: found.archivalStamp || ''
+        archivalStamp: found.archivalStamp || found.capturedDateTime || ''
       };
     } else {
       return {
@@ -208,7 +212,7 @@ function renderWeek(week) {
         cdnFallback: '',
         legacyCdn: '',
         aspectRatio: 0.75,
-        time: '12:00 PHT',
+        time: '',
         date: '',
         archivalStamp: ''
       };
@@ -266,7 +270,7 @@ function renderWeek(week) {
             <img
               src="${escapeHtml(entry.image)}"
               alt="${escapeHtml(entry.day)} missionary photograph"
-              class="w-full h-full object-cover block"
+              class="w-full h-full object-contain block"
               loading="eager"
               decoding="async"
               draggable="false"
