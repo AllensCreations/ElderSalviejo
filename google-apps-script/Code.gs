@@ -204,6 +204,7 @@ function getGmailQuery() {
  * to securely save private credentials into Google Account Script Properties.
  */
 function setupPrivateProperties(ingestSecret, secretDiaryPasscode, secretGalleryPasscode) {
+  assertOwner_();
   const props = PropertiesService.getScriptProperties();
   if (ingestSecret) props.setProperty('INGEST_SECRET', ingestSecret);
   if (secretDiaryPasscode) {
@@ -227,7 +228,7 @@ function setupPrivateProperties(ingestSecret, secretDiaryPasscode, secretGallery
  * Anti-Duplicate Engine (Backed by Turso SQLite Database):
  * Checks if a Gmail message has already been processed and recorded in Turso.
  */
-function isMessageAlreadyProcessed(messageId) {
+function isMessageAlreadyProcessed_(messageId) {
   if (!messageId) return false;
   
   const ingestSecret = PropertiesService.getScriptProperties().getProperty('INGEST_SECRET') || CONFIG.INGEST_SECRET;
@@ -268,7 +269,7 @@ function isMessageAlreadyProcessed(messageId) {
  * Anti-Duplicate Engine (Backed by Turso SQLite Database):
  * Records a processed Gmail message into the Turso processed_messages table.
  */
-function markMessageProcessed(messageId, subject, sender, status) {
+function markMessageProcessed_(messageId, subject, sender, status) {
   if (!messageId) return;
   
   const ingestSecret = PropertiesService.getScriptProperties().getProperty('INGEST_SECRET') || CONFIG.INGEST_SECRET;
@@ -328,7 +329,7 @@ function getContinuationState() {
 /**
  * Continuation Engine: Saves continuation state.
  */
-function saveContinuationState(state) {
+function saveContinuationState_(state) {
   const props = PropertiesService.getScriptProperties();
   props.setProperty('CONTINUATION_STATE', JSON.stringify(state));
 }
@@ -336,16 +337,16 @@ function saveContinuationState(state) {
 /**
  * Continuation Engine: Clears continuation state and deletes temporary continuation triggers.
  */
-function clearContinuationState() {
+function clearContinuationState_() {
   const props = PropertiesService.getScriptProperties();
   props.deleteProperty('CONTINUATION_STATE');
-  cleanupTemporaryContinuationTriggers();
+  cleanupTemporaryContinuationTriggers_();
 }
 
 /**
  * Removes temporary one-shot continuation triggers while preserving daily recurring triggers.
  */
-function cleanupTemporaryContinuationTriggers() {
+function cleanupTemporaryContinuationTriggers_() {
   try {
     const triggers = ScriptApp.getProjectTriggers();
     for (let i = 0; i < triggers.length; i++) {
@@ -362,8 +363,8 @@ function cleanupTemporaryContinuationTriggers() {
  * Continuation Engine: Schedules an automatic one-time trigger in 30 seconds
  * to resume processing remaining photos.
  */
-function scheduleContinuationTrigger() {
-  cleanupTemporaryContinuationTriggers();
+function scheduleContinuationTrigger_() {
+  cleanupTemporaryContinuationTriggers_();
   ScriptApp.newTrigger('processWeeklyDiaryEmails')
     .timeBased()
     .after(30000)
@@ -375,6 +376,7 @@ function scheduleContinuationTrigger() {
  * Diagnostic tool: Run from toolbar to verify last 5 emails in inbox and why they match or don't match.
  */
 function debugCheckInbox() {
+  assertOwner_();
   Logger.log('====================================================');
   Logger.log('=== RECEIVER DIAGNOSTIC: CHECKING CONFIG & INBOX ===');
   Logger.log('====================================================');
@@ -461,6 +463,7 @@ function debugCheckInbox() {
  * Select "testProcessLatestEmail" in the toolbar dropdown and click "Run".
  */
 function testProcessLatestEmail() {
+  assertOwner_();
   Logger.log('====================================================');
   Logger.log('=== 1-CLICK TESTER: PROCESSING LATEST INBOX EMAIL ===');
   Logger.log('====================================================');
@@ -511,7 +514,7 @@ function processWeeklyDiaryEmails() {
   const pendingState = getContinuationState();
   if (pendingState) {
     Logger.log(`Resuming continuation job for Message ID: ${pendingState.messageId} at photo offset ${pendingState.processedCount}/${pendingState.totalCount}`);
-    const resumed = resumeContinuationJob(pendingState, startTime);
+    const resumed = resumeContinuationJob_(pendingState, startTime);
     if (resumed === 'PAUSED') {
       return;
     }
@@ -540,7 +543,7 @@ function processWeeklyDiaryEmails() {
   for (let i = 0; i < threads.length; i++) {
     if (Date.now() - startTime > CONFIG.MAX_EXECUTION_MS) {
       Logger.log('Approaching 4-minute time limit. Scheduling continuation trigger.');
-      scheduleContinuationTrigger();
+      scheduleContinuationTrigger_();
       return;
     }
 
@@ -551,7 +554,7 @@ function processWeeklyDiaryEmails() {
     const message = messages[messages.length - 1];
     const messageId = message.getId();
 
-    if (isMessageAlreadyProcessed(messageId)) {
+    if (isMessageAlreadyProcessed_(messageId)) {
       Logger.log(`Skipping already processed message ID: ${messageId}`);
       applyProcessedLabel(thread);
       continue;
@@ -568,7 +571,7 @@ function processWeeklyDiaryEmails() {
       (subject.includes('Elder Salviejo') && subject.includes('Weekly Journal:') && subject.includes('Philippines Dumaguete Mission'))
     ) {
       Logger.log(`Skipping automated system notification: "${subject}"`);
-      markMessageProcessed(messageId);
+      markMessageProcessed_(messageId);
       applyProcessedLabel(thread);
       continue;
     }
@@ -583,7 +586,7 @@ function processWeeklyDiaryEmails() {
       trimmedSubject.toLowerCase().startsWith('fw:')
     ) {
       Logger.log(`Skipping reply/forward message to avoid processing report replies: "${subject}"`);
-      markMessageProcessed(messageId);
+      markMessageProcessed_(messageId);
       applyProcessedLabel(thread);
       continue;
     }
@@ -598,7 +601,7 @@ function processWeeklyDiaryEmails() {
     
     if (myEmail && sender.toLowerCase().includes(myEmail.toLowerCase()) && !hasCode) {
       Logger.log(`Skipping message sent from script account itself: "${subject}"`);
-      markMessageProcessed(messageId);
+      markMessageProcessed_(messageId);
       applyProcessedLabel(thread);
       continue;
     }
@@ -608,7 +611,7 @@ function processWeeklyDiaryEmails() {
       continue;
     }
 
-    if (CONFIG.ALLOWED_SENDER && !sender.toLowerCase().includes(CONFIG.ALLOWED_SENDER.toLowerCase())) {
+    if (CONFIG.ALLOWED_SENDER && !isAllowedSender_(sender, CONFIG.ALLOWED_SENDER)) {
       Logger.log(`Skipping message from unauthorized sender: ${sender}`);
       continue;
     }
@@ -630,7 +633,7 @@ function processWeeklyDiaryEmails() {
     if (isGalleryCode) {
       if (imageAttachments.length === 0) {
         Logger.log(`Skipping gallery upload for "${subject}": No photo attachments found.`);
-        markMessageProcessed(messageId);
+        markMessageProcessed_(messageId);
         applyGalleryProcessedLabel(thread);
         continue;
       }
@@ -648,7 +651,7 @@ function processWeeklyDiaryEmails() {
       while (processedIndex < totalImages) {
         if (Date.now() - startTime > CONFIG.MAX_EXECUTION_MS) {
           Logger.log(`Time budget reached at photo ${processedIndex}/${totalImages}. Saving continuation state.`);
-          saveContinuationState({
+          saveContinuationState_({
             messageId: messageId,
             threadId: thread.getId(),
             processedCount: processedIndex,
@@ -661,7 +664,7 @@ function processWeeklyDiaryEmails() {
             date: date.toISOString(),
             isGallery: true
           });
-          scheduleContinuationTrigger();
+          scheduleContinuationTrigger_();
           return;
         }
 
@@ -702,7 +705,7 @@ function processWeeklyDiaryEmails() {
           category: galleryCategory
         };
 
-        const ingestResult = sendPayloadToVercel(payload);
+        const ingestResult = sendPayloadToVercel_(payload);
         if (!ingestResult) {
           Logger.log(`Ingest failed on batch #${batchNum}. Will retry on next cycle.`);
           return;
@@ -712,8 +715,8 @@ function processWeeklyDiaryEmails() {
         batchNum++;
       }
 
-      clearContinuationState();
-      markMessageProcessed(messageId);
+      clearContinuationState_();
+      markMessageProcessed_(messageId);
       applyGalleryProcessedLabel(thread);
       Logger.log(`Successfully ingested Gallery thread: "${subject}" [${totalImages} photos total]`);
 
@@ -725,7 +728,7 @@ function processWeeklyDiaryEmails() {
         category: galleryCategory,
         bodyText: cleanEmailBody
       };
-      sendGallerySuccessReplyToSender(thread, sender, finalPayloadSummary, galleryUrl);
+      sendGallerySuccessReplyToSender_(thread, sender, finalPayloadSummary, galleryUrl);
       continue;
     }
 
@@ -769,7 +772,7 @@ function processWeeklyDiaryEmails() {
       category: diaryCategory !== 'Mission' ? diaryCategory : 'P-Day Journal'
     };
 
-    const ingestResult = sendPayloadToVercel(payload);
+    const ingestResult = sendPayloadToVercel_(payload);
     if (!ingestResult) {
       Logger.log(`Failed to ingest weekly diary thread: "${subject}". Will retry on next trigger.`);
       continue;
@@ -783,7 +786,7 @@ function processWeeklyDiaryEmails() {
       while (extraIndex < totalImages) {
         if (Date.now() - startTime > CONFIG.MAX_EXECUTION_MS) {
           Logger.log(`Time budget reached during extra photos at offset ${extraIndex}/${totalImages}. Saving continuation state.`);
-          saveContinuationState({
+          saveContinuationState_({
             messageId: messageId,
             threadId: thread.getId(),
             processedCount: extraIndex,
@@ -795,7 +798,7 @@ function processWeeklyDiaryEmails() {
             date: date.toISOString(),
             isGallery: true
           });
-          scheduleContinuationTrigger();
+          scheduleContinuationTrigger_();
           return;
         }
 
@@ -817,7 +820,7 @@ function processWeeklyDiaryEmails() {
           category: 'P-Day Journal'
         }));
 
-        sendPayloadToVercel({
+        sendPayloadToVercel_({
           slug: `${weekSlug}-gallery-part-${partNum}`,
           title: `${weekTitle} Photos (Part ${partNum})`,
           publishedAt: date.toISOString(),
@@ -836,27 +839,27 @@ function processWeeklyDiaryEmails() {
       }
     }
 
-    clearContinuationState();
-    markMessageProcessed(messageId);
+    clearContinuationState_();
+    markMessageProcessed_(messageId);
     applyProcessedLabel(thread);
     Logger.log(`Successfully ingested and published weekly diary: "${weekTitle}" [${imageAttachments.length} photos total]`);
 
     const liveUrl = `${getSiteUrl()}/week/${weekSlug}`;
     const dbSubscribers = ingestResult.subscribers || [];
     payload.imageCount = imageAttachments.length;
-    sendSuccessReplyToSender(thread, sender, payload, liveUrl, dbSubscribers);
-    dispatchWeeklyBroadcast(payload, liveUrl, sender, dbSubscribers);
+    sendSuccessReplyToSender_(thread, sender, payload, liveUrl, dbSubscribers);
+    dispatchWeeklyBroadcast_(payload, liveUrl, sender, dbSubscribers);
   }
 }
 
 /**
  * Continuation Engine: Resumes a multi-part upload for an email with 50+ photos.
  */
-function resumeContinuationJob(state, startTime) {
+function resumeContinuationJob_(state, startTime) {
   try {
     const message = GmailApp.getMessageById(state.messageId);
     if (!message) {
-      clearContinuationState();
+      clearContinuationState_();
       return 'DONE';
     }
 
@@ -875,8 +878,8 @@ function resumeContinuationJob(state, startTime) {
       if (Date.now() - startTime > CONFIG.MAX_EXECUTION_MS) {
         Logger.log(`Continuation time budget reached at photo ${processedIndex}/${totalImages}. Updating state.`);
         state.processedCount = processedIndex;
-        saveContinuationState(state);
-        scheduleContinuationTrigger();
+        saveContinuationState_(state);
+        scheduleContinuationTrigger_();
         return 'PAUSED';
       }
 
@@ -917,7 +920,7 @@ function resumeContinuationJob(state, startTime) {
         category: state.category || 'Mission'
       };
 
-      const res = sendPayloadToVercel(payload);
+      const res = sendPayloadToVercel_(payload);
       if (!res) {
         Logger.log(`Continuation batch #${batchNum} failed. Will retry.`);
         return 'PAUSED';
@@ -927,8 +930,8 @@ function resumeContinuationJob(state, startTime) {
       batchNum++;
     }
 
-    clearContinuationState();
-    markMessageProcessed(state.messageId);
+    clearContinuationState_();
+    markMessageProcessed_(state.messageId);
     if (state.isGallery) {
       applyGalleryProcessedLabel(thread);
     } else {
@@ -937,7 +940,7 @@ function resumeContinuationJob(state, startTime) {
 
     Logger.log(`Continuation job fully completed for ${totalImages} photos.`);
     const galleryUrl = `${getSiteUrl()}/gallery`;
-    sendGallerySuccessReplyToSender(thread, state.sender, {
+    sendGallerySuccessReplyToSender_(thread, state.sender, {
       title: state.title,
       publishedAt: state.date,
       imageCount: totalImages,
@@ -947,7 +950,7 @@ function resumeContinuationJob(state, startTime) {
     return 'DONE';
   } catch (err) {
     Logger.log(`Continuation error: ${err.message}`);
-    clearContinuationState();
+    clearContinuationState_();
     return 'DONE';
   }
 }
@@ -1004,7 +1007,7 @@ function buildEmailShell(title, subtitle, contentHtml, ctaText, ctaUrl) {
 /**
  * Replies to sender confirming Polaroid Gallery publication.
  */
-function sendGallerySuccessReplyToSender(thread, sender, payload, galleryUrl) {
+function sendGallerySuccessReplyToSender_(thread, sender, payload, galleryUrl) {
   const authorClean = extractEmailAddress(sender);
   const categoryClean = payload.category || 'Mission';
   const timestamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'MMM d, yyyy • h:mm a');
@@ -1082,7 +1085,7 @@ function sendGallerySuccessReplyToSender(thread, sender, payload, galleryUrl) {
 /**
  * Replies to sender confirming Weekly Diary publication.
  */
-function sendSuccessReplyToSender(thread, sender, payload, liveUrl, dbSubscribers) {
+function sendSuccessReplyToSender_(thread, sender, payload, liveUrl, dbSubscribers) {
   const authorClean = extractEmailAddress(sender);
   const subscriberCount = (dbSubscribers || []).length;
   const cleanTitle = cleanSubjectTitle(payload.title || 'Weekly Missionary Journal', CONFIG.SECRET_CODE);
@@ -1174,7 +1177,7 @@ function sendSuccessReplyToSender(thread, sender, payload, liveUrl, dbSubscriber
 /**
  * Fetches the active subscriber list directly from the Turso SQLite database endpoint.
  */
-function fetchSubscribersFromTurso(baseUrl, ingestSecret) {
+function fetchSubscribersFromTurso_(baseUrl, ingestSecret) {
   try {
     const url = `${baseUrl}/api/subscribers`;
     const res = UrlFetchApp.fetch(url, {
@@ -1201,14 +1204,14 @@ function fetchSubscribersFromTurso(baseUrl, ingestSecret) {
  * Dispatches weekly announcement to website subscribers directly from Turso SQLite database.
  * Includes strict per-subscriber and per-week deduplication to prevent duplicate sends.
  */
-function dispatchWeeklyBroadcast(payload, liveUrl, authorEmail, dbSubscribers) {
+function dispatchWeeklyBroadcast_(payload, liveUrl, authorEmail, dbSubscribers) {
   const ingestSecret = PropertiesService.getScriptProperties().getProperty('INGEST_SECRET') || CONFIG.INGEST_SECRET;
   const baseUrl = (PropertiesService.getScriptProperties().getProperty('SITE_URL') || CONFIG.SITE_URL || 'https://eldersalviejo.vercel.app').replace(/\/$/, '');
 
   // Retrieve subscribers directly from Turso SQLite database
   let tursoSubscribers = Array.isArray(dbSubscribers) && dbSubscribers.length > 0
     ? dbSubscribers
-    : fetchSubscribersFromTurso(baseUrl, ingestSecret);
+    : fetchSubscribersFromTurso_(baseUrl, ingestSecret);
 
   const allRecipients = Array.from(new Set(
     tursoSubscribers
@@ -1369,6 +1372,7 @@ function dispatchWeeklyBroadcast(payload, liveUrl, authorEmail, dbSubscribers) {
  * To activate: Select "createNearInstantTrigger" from the toolbar dropdown and click "Run".
  */
 function createNearInstantTrigger() {
+  assertOwner_();
   const triggers = ScriptApp.getProjectTriggers();
   let deletedCount = 0;
   for (let i = 0; i < triggers.length; i++) {
@@ -1401,6 +1405,7 @@ function createNearInstantTrigger() {
  * To activate: Select "create5MinuteTrigger" from the toolbar dropdown and click "Run".
  */
 function create5MinuteTrigger() {
+  assertOwner_();
   const triggers = ScriptApp.getProjectTriggers();
   let deletedCount = 0;
   for (let i = 0; i < triggers.length; i++) {
@@ -1432,6 +1437,7 @@ function create5MinuteTrigger() {
  * To activate: Select "createDaily9PMTrigger" from the toolbar and click "Run".
  */
 function createDaily9PMTrigger() {
+  assertOwner_();
   const triggers = ScriptApp.getProjectTriggers();
   let deletedCount = 0;
   for (let i = 0; i < triggers.length; i++) {
@@ -1461,6 +1467,7 @@ function createDaily9PMTrigger() {
  * Removes all active triggers for this project.
  */
 function removeAllTriggers() {
+  assertOwner_();
   const triggers = ScriptApp.getProjectTriggers();
   for (let i = 0; i < triggers.length; i++) {
     ScriptApp.deleteTrigger(triggers[i]);
@@ -1744,7 +1751,7 @@ function fetchScriptureTextGas(refStr) {
   }
 }
 
-function sendPayloadToVercel(payload) {
+function sendPayloadToVercel_(payload) {
   const url = getIngestUrl();
   const secret = PropertiesService.getScriptProperties().getProperty('INGEST_SECRET') || CONFIG.INGEST_SECRET;
   
@@ -2029,6 +2036,7 @@ function compressAndResizeAttachment(att, targetWidth) {
  * To run: Select "testSampleEmailDryRun" in the Apps Script toolbar dropdown and click "Run".
  */
 function testSampleEmailDryRun() {
+  assertOwner_();
   Logger.log('====================================================');
   Logger.log('STARTING DRY-RUN TEST (NO VERCEL/GITHUB CHANGES)');
   Logger.log('====================================================');
@@ -2043,7 +2051,7 @@ function testSampleEmailDryRun() {
 
   // 1. Test Turso SQLite Database Subscribers
   Logger.log('\n[TEST 1/4] Checking Turso SQLite database connection...');
-  const subscribers = fetchSubscribersFromTurso(baseUrl, ingestSecret);
+  const subscribers = fetchSubscribersFromTurso_(baseUrl, ingestSecret);
   Logger.log(`[PASS] Turso Database responded with ${subscribers.length} active subscriber(s):`);
   if (subscribers.length > 0) {
     subscribers.forEach((sub, idx) => Logger.log(`   ${idx + 1}. ${sub}`));
@@ -2128,6 +2136,7 @@ function testSampleEmailDryRun() {
  * permissions (Gmail, Drive image compression, external HTTPS requests, and triggers).
  */
 function requestAuthorization() {
+  assertOwner_();
   Logger.log('Checking and requesting all required Google Apps Script permissions...');
   
   // 1. Check Session User Info
@@ -2184,6 +2193,7 @@ function requestAuthorization() {
  * Select "testVerifyAndApplyGmailLabel" in the toolbar dropdown and click "Run".
  */
 function testVerifyAndApplyGmailLabel() {
+  assertOwner_();
   Logger.log('=== Verifying Gmail Processed Labels ===');
   const diaryLabel = getProcessedLabel();
   const galleryLabel = getGalleryProcessedLabel();
@@ -2230,7 +2240,7 @@ function doGet(e) {
   if (action === 'process' || action === 'sync' || action === 'trigger') {
     const secret = (e && e.parameter && e.parameter.secret) || '';
     const configuredSecret = PropertiesService.getScriptProperties().getProperty('INGEST_SECRET') || CONFIG.INGEST_SECRET || '';
-    if (configuredSecret && secret !== configuredSecret) {
+    if (!configuredSecret || secret !== configuredSecret) {
       return ContentService.createTextOutput(JSON.stringify({ error: 'Unauthorized: Invalid secret' }))
         .setMimeType(ContentService.MimeType.JSON);
     }
@@ -2249,6 +2259,11 @@ function doGet(e) {
  * Returns contextual details to pre-populate the Web App client.
  */
 function getComposerContext() {
+  assertOwner_();
+  return getComposerContext_();
+}
+
+function getComposerContext_() {
   const props = PropertiesService.getScriptProperties();
   let userEmail = '';
   try {
@@ -2352,6 +2367,7 @@ function getDefaultNewsletterHtml(siteUrl) {
  * Handles plaintext body, rich HTML body, and multi-file attachments.
  */
 function sendTemplateEmailFromWebApp(data) {
+  assertOwner_();
   if (!data || !data.recipient || !data.subject) {
     throw new Error('Recipient email and Subject are required.');
   }
@@ -2403,6 +2419,7 @@ function sendTemplateEmailFromWebApp(data) {
  * Select "sendNowDiaryTemplate" in toolbar dropdown and click "Run".
  */
 function sendNowDiaryTemplate(toEmail) {
+  assertOwner_();
   const ctx = getComposerContext();
   const target = toEmail || ctx.userEmail || ctx.dummyInbox;
   if (!target) {
@@ -2421,6 +2438,7 @@ function sendNowDiaryTemplate(toEmail) {
  * Select "sendNowGalleryTemplate" in toolbar dropdown and click "Run".
  */
 function sendNowGalleryTemplate(toEmail) {
+  assertOwner_();
   const ctx = getComposerContext();
   const target = toEmail || ctx.userEmail || ctx.dummyInbox;
   if (!target) {
@@ -2439,6 +2457,7 @@ function sendNowGalleryTemplate(toEmail) {
  * Select "sendNowHtmlCodeTemplate" in toolbar dropdown and click "Run".
  */
 function sendNowHtmlCodeTemplate(toEmail) {
+  assertOwner_();
   const ctx = getComposerContext();
   const target = toEmail || ctx.userEmail || ctx.dummyInbox;
   if (!target) {
@@ -3345,7 +3364,12 @@ function buildMissionaryKitEmailHtml(dummyInbox, diaryPasscode, galleryPasscode,
  * Contains the 4-step visual guide and the 2 1-click action buttons.
  */
 function sendMissionaryTemplateKitEmail(recipientEmail, dummyInboxOverride) {
-  const ctx = getComposerContext();
+  assertOwner_();
+  return sendMissionaryTemplateKitEmail_(recipientEmail, dummyInboxOverride);
+}
+
+function sendMissionaryTemplateKitEmail_(recipientEmail, dummyInboxOverride) {
+  const ctx = getComposerContext_();
   const target = recipientEmail || ctx.userEmail || ctx.dummyInbox;
   if (!target) {
     throw new Error('No recipient email specified for template kit.');
@@ -3384,6 +3408,7 @@ function sendCongratulatoryRegistrationEmail(recipientEmail, dummyInboxOverride)
  * to your inbox with zero Web App / webhook setup hurdles!
  */
 function runTestSendToMyInbox() {
+  assertOwner_();
   const userEmail = Session.getActiveUser().getEmail() || 
                     PropertiesService.getScriptProperties().getProperty('ALLOWED_SENDER') ||
                     PropertiesService.getScriptProperties().getProperty('DUMMY_EMAIL');
@@ -3420,7 +3445,7 @@ function doPost(e) {
     const secret = data.secret || (e && e.parameter && e.parameter.secret) || '';
     const configuredSecret = PropertiesService.getScriptProperties().getProperty('INGEST_SECRET') || CONFIG.INGEST_SECRET || '';
 
-    if (configuredSecret && secret !== configuredSecret) {
+    if (!configuredSecret || secret !== configuredSecret) {
       return ContentService.createTextOutput(JSON.stringify({ error: 'Unauthorized: Invalid secret' }))
         .setMimeType(ContentService.MimeType.JSON);
     }
@@ -3430,7 +3455,7 @@ function doPost(e) {
     const dummyInbox = data.dummyEmail || data.dummyInbox || '';
 
     if (action === 'sendKit' || action === 'sendTemplateKit' || action === 'sendRegistration' || action === 'sendCongratulatoryKit') {
-      const result = sendMissionaryTemplateKitEmail(recipient, dummyInbox);
+      const result = sendMissionaryTemplateKitEmail_(recipient, dummyInbox);
       return ContentService.createTextOutput(JSON.stringify(result))
         .setMimeType(ContentService.MimeType.JSON);
     }
@@ -3450,3 +3475,18 @@ function doPost(e) {
 }
 
 
+
+/** Throws unless the person running this is the script owner. (esv-fix-1) */
+function assertOwner_() {
+  const active = Session.getActiveUser().getEmail();
+  if (!active || active !== Session.getEffectiveUser().getEmail()) {
+    throw new Error('Not authorized: owner only.');
+  }
+}
+
+/** Exact address match, or domain match when allowed starts with "@". */
+function isAllowedSender_(sender, allowed) {
+  const address = String(extractEmailAddress(sender) || '').trim().toLowerCase();
+  return String(allowed).toLowerCase().split(',').map(s => s.trim()).filter(Boolean)
+    .some(a => a.charAt(0) === '@' ? address.endsWith(a) : address === a);
+}

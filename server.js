@@ -22,6 +22,8 @@ const trackingHandler = require('./api/tracking/[type]');
 const encouragementsHandler = require('./api/encouragements');
 const statsHandler = require('./api/stats');
 const adminHandler = require('./api/admin');
+const backupHandler = require('./api/backup');
+const searchHandler = require('./api/search');
 
 
 const PORT = process.env.PORT || 3000;
@@ -173,6 +175,9 @@ const server = http.createServer(async (req, res) => {
     }
 
 
+    if (pathname === '/api/backup') return await backupHandler(req, res);
+    if (pathname === '/api/search') return await searchHandler(req, res);
+
     // 2. API: GET /api/weeks
     if (pathname === '/api/weeks') {
       return await weeksHandler(req, res);
@@ -249,15 +254,17 @@ const server = http.createServer(async (req, res) => {
     }
 
     // 7. Static file serving from /public
-    const filePath = path.join(PUBLIC_DIR, pathname);
-    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+    let decodedPath = pathname;
+    try { decodedPath = decodeURIComponent(pathname); } catch (_) {}
+    const filePath = path.join(PUBLIC_DIR, decodedPath);
+    if (filePath.startsWith(PUBLIC_DIR + path.sep) && fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
       return serveStaticFile(req, res, filePath);
     }
 
     // 7b. Static file serving from /vault
     if (pathname.startsWith('/vault/')) {
-      const vaultFilePath = path.join(__dirname, pathname);
-      if (fs.existsSync(vaultFilePath) && fs.statSync(vaultFilePath).isFile()) {
+      const vaultFilePath = path.join(__dirname, decodedPath);
+      if (vaultFilePath.startsWith(path.join(__dirname, 'vault') + path.sep) && fs.existsSync(vaultFilePath) && fs.statSync(vaultFilePath).isFile()) {
         return serveStaticFile(req, res, vaultFilePath);
       }
     }

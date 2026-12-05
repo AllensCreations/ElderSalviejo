@@ -1,0 +1,23 @@
+/* Keep every photo's own ratio and orientation: never crop */
+body .appendix-row-tile img.book-plate-img,
+body .appendix-grid-tile img.book-plate-img,
+body .weekly-polaroid-img-wrap img {
+  object-fit: contain !important;
+}
+body .appendix-row-tile,
+body .appendix-grid-tile,
+body .weekly-polaroid-img-wrap,
+body .polaroid-photo-frame {
+  background-color: #ffffff !important;
+}
+/* Weekly 7-photo strip: these classes are missing from tailwind.min.css */
+body .grid.grid-cols-7 {
+  grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+  grid-template-rows: 175px;
+  flex-shrink: 0;
+}
+body .weekly-grid-polaroid,
+body .weekly-polaroid-img-wrap {
+  min-width: 0;
+  min-height: 0;
+}

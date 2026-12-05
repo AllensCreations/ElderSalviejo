@@ -24,13 +24,16 @@ module.exports = async function handler(req, res) {
     return res.status(405).json({ error: `Method ${req.method} Not Allowed` });
   }
 
-  // 1. Optional secret auth — only enforced if INGEST_SECRET env var is set and non-empty.
-  //    If INGEST_SECRET is not configured, all POST requests are accepted.
+  // 1. Secret auth is mandatory (esv-fix-1).
   const authHeader = req.headers.authorization || '';
   const token = authHeader.replace(/^Bearer\s+/i, '').trim();
   const configuredSecret = (process.env.INGEST_SECRET || '').trim();
 
-  if (configuredSecret && token !== configuredSecret) {
+  if (!configuredSecret) {
+    return res.status(503).json({ error: 'Server misconfigured: INGEST_SECRET is not set' });
+  }
+
+  if (token !== configuredSecret) {
     console.warn('Unauthorized /api/ingest attempt with invalid token.');
     return res.status(401).json({
       error: 'Unauthorized: Invalid or missing Authorization Bearer token'
@@ -81,7 +84,9 @@ module.exports = async function handler(req, res) {
     }
 
     // Auto-generate slug if not provided
-    const cleanSlug = slug || generateSlug(title, new Date(publishedAt));
+    // Slug is used in repo file paths and URLs, so allow safe characters only
+    const safeSlug = String(slug || '').replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').substring(0, 80);
+    const cleanSlug = safeSlug || generateSlug(String(title), new Date(publishedAt));
 
     const finalTotal = typeof totalEntries === 'number' ? totalEntries : entries.length;
     const finalImages = typeof imageCount === 'number' ? imageCount : entries.filter(e => !!e.image).length;

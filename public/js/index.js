@@ -189,7 +189,7 @@ function renderWeeks(weeks) {
           ${w.previewImage ? `
             <div class="relative shrink-0 sm:w-40 md:w-44 overflow-hidden rounded-l-md bg-stone-900">
               <img
-                src="${w.previewImage}"
+                src="${escapeHtml(w.previewImage)}"
                 alt="Week ${weekNum} preview"
                 loading="lazy"
                 class="w-full h-full object-cover min-h-[120px] sm:min-h-[160px] opacity-90 group-hover:opacity-100 transition duration-300"
@@ -334,7 +334,8 @@ function renderDocketBody(week, entries) {
     entriesHtml = entries.map((entry, idx) => {
       const day = escapeHtml(entry.day || `Day ${idx + 1}`);
       const text = escapeHtml(entry.text || '');
-      const timeStamp = entry.archivalStamp || entry.capturedDateTime || (entry.time ? `${day} • ${entry.time}` : `${day} • 2026`);
+      const rawDay = entry.day || `Day ${idx + 1}`;
+      const timeStamp = escapeHtml(String(entry.archivalStamp || entry.capturedDateTime || (entry.time ? `${rawDay} • ${entry.time}` : `${rawDay} • 2026`)));
 
       return `
         <div class="mb-10 pb-8 border-b border-stone-200 last:border-b-0">
@@ -355,11 +356,12 @@ function renderDocketBody(week, entries) {
             <div class="mt-5 max-w-md mx-auto">
               <div
                 class="polaroid-frame cursor-pointer group hover:border-stone-400 transition"
-                onclick="openDocketPlate('${escapeAttr(entry.image)}', '${escapeAttr(day)}', '${escapeAttr(timeStamp)}', '${escapeAttr(text)}')"
+                data-img="${escapeHtml(entry.image)}" data-day="${day}" data-time="${timeStamp}" data-text="${text}"
+                onclick="openDocketPlate(this.dataset.img, this.dataset.day, this.dataset.time, this.dataset.text)"
                 title="Click to inspect photo in ratio-locked zoom lightbox"
               >
                 <div class="polaroid-photo-wrap overflow-hidden rounded-xs bg-stone-100/70 p-1 flex items-center justify-center max-h-[340px]">
-                  <img src="${entry.image}" alt="${day} Photo Plate" class="w-full h-auto max-h-[320px] object-contain rounded-xs group-hover:scale-101 transition duration-150" loading="lazy" />
+                  <img src="${escapeHtml(entry.image)}" alt="${day} Photo Plate" class="w-full h-auto max-h-[320px] object-contain rounded-xs group-hover:scale-101 transition duration-150" loading="lazy" />
                 </div>
                 <div class="polaroid-stamp flex items-center justify-between px-1 pt-1.5">
                   <span class="truncate">${timeStamp}</span>

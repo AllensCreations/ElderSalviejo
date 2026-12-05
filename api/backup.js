@@ -29,7 +29,11 @@ module.exports = async function handler(req, res) {
   const querySecret = req.query.secret || req.query.token || '';
   const configuredSecret = process.env.INGEST_SECRET;
 
-  if (configuredSecret && token !== configuredSecret && querySecret !== configuredSecret) {
+  if (!configuredSecret) {
+    return res.status(503).json({ error: 'Server misconfigured: INGEST_SECRET is not set' });
+  }
+
+  if (token !== configuredSecret && querySecret !== configuredSecret) {
     return res.status(401).json({
       error: 'Unauthorized: Missing or invalid secret token'
     });
@@ -42,7 +46,12 @@ module.exports = async function handler(req, res) {
     // If requested to commit to GitHub backup directory
     if (req.query.github === 'true' || req.query.save_to_github === 'true') {
       try {
-        const backupJson = JSON.stringify(backupData, null, 2);
+        // Never commit email addresses or mail logs to the repository
+        const publicTables = { ...backupData.tables, subscribers: [], processed_messages: [], broadcast_logs: [] };
+        for (const name of ['journal_weeks', 'gallery']) {
+          publicTables[name] = (publicTables[name] || []).map(({ sender, ...row }) => row);
+        }
+        const backupJson = JSON.stringify({ ...backupData, tables: publicTables }, null, 2);
         const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
         await autoSaveToGitHub({
           path: `vault/backups/backup-${timestamp}.json`,

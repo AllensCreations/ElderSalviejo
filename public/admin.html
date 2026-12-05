@@ -619,10 +619,10 @@
 
     async function fetchSubscriberStats() {
       try {
-        var res = await fetch('/api/stats');
+        var res = await fetch('/api/subscribe', { headers: { 'Authorization': 'Bearer ' + currentToken } });
         if (res.ok) {
           var data = await res.json();
-          document.getElementById('subscribersCount').textContent = data.subscribersCount || '0';
+          document.getElementById('subscribersCount').textContent = data.count || '0';
         } else {
           document.getElementById('subscribersCount').textContent = '—';
         }

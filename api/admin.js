@@ -54,10 +54,11 @@ module.exports = async function handler(req, res) {
     const providedSecret = (body && body.secret) || bearerToken || querySecret || '';
     const configuredSecret = process.env.INGEST_SECRET || '';
 
-    if (configuredSecret) {
-      if (!providedSecret || !timingSafeMatch(providedSecret, configuredSecret)) {
-        return res.status(401).json({ error: 'Unauthorized: Invalid admin passcode/secret' });
-      }
+    if (!configuredSecret) {
+      return res.status(503).json({ error: 'Server misconfigured: INGEST_SECRET is not set' });
+    }
+    if (!providedSecret || !timingSafeMatch(providedSecret, configuredSecret)) {
+      return res.status(401).json({ error: 'Unauthorized: Invalid admin passcode/secret' });
     }
 
     const recipientEmail = (body.recipientEmail || body.recipient || '').trim();
@@ -87,7 +88,7 @@ module.exports = async function handler(req, res) {
     const kitSubject = `Elder Salviejo — Official Missionary Sender Kit [${diaryPasscode} & ${galleryPasscode}]`;
 
     // 3. Relay to Google Apps Script Web App if URL is provided
-    if (appsScriptUrl && appsScriptUrl.startsWith('https://script.google.com')) {
+    if (appsScriptUrl && appsScriptUrl.startsWith('https://script.google.com/')) {
       try {
         const gasResponse = await fetch(appsScriptUrl, {
           method: 'POST',

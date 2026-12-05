@@ -27,7 +27,11 @@ module.exports = async function handler(req, res) {
     const token = authHeader.replace(/^Bearer\s+/i, '').trim() || xSecret;
     const configuredSecret = process.env.INGEST_SECRET;
 
-    if (configuredSecret && token !== configuredSecret) {
+    if (!configuredSecret) {
+      return res.status(503).json({ error: 'Server misconfigured: INGEST_SECRET is not set' });
+    }
+
+    if (token !== configuredSecret) {
       return res.status(401).json({ error: 'Unauthorized: Invalid authentication secret' });
     }
 

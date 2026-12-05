@@ -196,7 +196,7 @@ function renderWeek(week) {
           >
             <div class="polaroid-photo-frame">
               <img
-                src="${entry.cdnImage || entry.image}"
+                src="${escapeHtml(entry.cdnImage || entry.image)}"
                 alt="${escapeHtml(dayClean)} missionary photograph"
                 loading="lazy"
                 decoding="async"

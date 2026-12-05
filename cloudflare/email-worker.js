@@ -31,7 +31,7 @@ export default {
     if (appsScriptUrl) {
       try {
         const pingUrl = `${appsScriptUrl}?action=process&secret=${encodeURIComponent(ingestSecret || '')}`;
-        console.log(`[Cloudflare Email Worker] Pinging Apps Script instant webhook: ${pingUrl}`);
+        console.log('[Cloudflare Email Worker] Pinging Apps Script instant webhook');
         
         const response = await fetch(pingUrl, {
           method: 'GET',
@@ -96,6 +96,15 @@ export default {
     if (url.pathname === '/trigger' || url.pathname === '/sync' || url.pathname === '/process') {
       const appsScriptUrl = env.APPS_SCRIPT_URL;
       const ingestSecret = env.INGEST_SECRET;
+
+      const given = url.searchParams.get('secret') ||
+        (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+      if (!ingestSecret || given !== ingestSecret) {
+        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
 
       if (!appsScriptUrl) {
         return new Response(JSON.stringify({ error: 'APPS_SCRIPT_URL not set in Cloudflare environment' }), {
