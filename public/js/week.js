@@ -42,27 +42,36 @@ async function loadWeek() {
   }
 
   // Instant SWR cache
+  let hasCachedWeek = false;
   try {
     const cached = localStorage.getItem(`gdv_week_${slug}`);
     if (cached) {
       const cachedWeek = JSON.parse(cached);
-      if (cachedWeek) renderWeek(cachedWeek);
+      if (cachedWeek) {
+        renderWeek(cachedWeek);
+        hasCachedWeek = true;
+      }
     }
   } catch (_) {}
 
   try {
     const response = await fetch(`/api/weeks/${encodeURIComponent(slug)}`, { cache: 'no-store' });
     if (!response.ok) {
-      // Even on 404, try sample fallback: stale SW cache may have poisoned this URL
-      console.warn(`API returned ${response.status} for ${slug}, trying fallback`);
-      loadSamplePayload(slug);
+      if (!hasCachedWeek) {
+        showError(
+          response.status === 404
+            ? 'The requested weekly journal entry was not found in the archive.'
+            : 'Unable to load this journal right now. Please check your connection and try again.',
+          response.status === 404 ? 'Entry Not Found' : 'Journal Unavailable'
+        );
+      }
       return;
     }
 
     const data = await response.json();
     const week = data.week;
     if (!week) {
-      loadSamplePayload(slug);
+      if (!hasCachedWeek) showError('The archive returned no journal entry.', 'Journal Unavailable');
       return;
     }
 
@@ -72,19 +81,24 @@ async function loadWeek() {
 
     renderWeek(week);
   } catch (err) {
-    console.warn('API error, attempting sample fallback:', err);
-    loadSamplePayload(slug);
+    console.warn('Unable to load journal from API:', err);
+    if (!hasCachedWeek) {
+      showError(
+        'Unable to load this journal right now. Please check your connection and try again.',
+        'Journal Unavailable'
+      );
+    }
   }
 }
 
-async function loadSamplePayload(slug) {
+async function loadSamplePayload() {
   try {
     const res = await fetch('/sample-data/sample-payload.json');
     if (!res.ok) throw new Error('Failed to load sample payload');
     const sample = await res.json();
     renderWeek(sample);
   } catch (err) {
-    showError(`Unable to load weekly journal entries for "${slug || 'this week'}". Please check your connection and try again.`);
+    showError('Unable to load the sample journal. Please check your connection and try again.', 'Journal Unavailable');
   }
 }
 
@@ -372,15 +386,17 @@ function cleanEntryText(rawText) {
   return text.trim();
 }
 
-function showError(msg) {
+function showError(msg, title = 'Entry Not Found') {
   const loadingEl = document.getElementById('loadingState');
   const contentEl = document.getElementById('diaryContent');
   const errorEl = document.getElementById('errorState');
+  const titleEl = document.getElementById('errorTitle');
   const msgEl = document.getElementById('errorMessage');
 
   if (loadingEl) loadingEl.classList.add('hidden');
   if (contentEl) contentEl.classList.add('hidden');
   if (errorEl) errorEl.classList.remove('hidden');
+  if (titleEl) titleEl.innerText = title;
   if (msgEl) msgEl.innerText = msg;
 }
 
