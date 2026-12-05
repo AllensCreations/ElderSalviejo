@@ -220,33 +220,12 @@ function renderWeeks(weeks) {
     });
 
     const weekNum = String(weeks.length - index).padStart(2, '0');
-    const titleText = escapeHtml(w.title || `Week ${weekNum}: Dumaguete Field Letter`);
+    const subjectText = escapeHtml(w.rawSubject || w.title || `Week ${weekNum}: Dumaguete Field Letter`);
+    const titleText = escapeHtml(w.title || '');
     const snippetText = escapeHtml(w.snippet || 'Daily field reflections, companion study notes, and polaroid photographs from the Philippine mission.');
     const scriptureRef = w.verse && w.verse.reference ? escapeHtml(w.verse.reference) : null;
-    const photoCount = w.imageCount || (Array.isArray(w.entries) ? w.entries.length : 7);
+    const photoCount = Number(w.imageCount || (Array.isArray(w.entries) ? w.entries.length : 0));
     const isCurrent = index === 0;
-
-    let entriesStripHtml = '';
-    const rawEntries = Array.isArray(w.entries)
-      ? w.entries
-      : (typeof w.entries === 'string' ? JSON.parse(w.entries || '[]') : []);
-    if (rawEntries.length > 0) {
-      const dayLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-      entriesStripHtml = rawEntries.slice(0, 7).map((e, idx) => {
-        const thumb = e.cdnImage || e.image || (e.imageFilename ? `/vault/gallery/photos/${e.imageFilename}` : null);
-        const dayLabel = dayLetters[idx] || (e.day ? e.day.slice(0, 1) : String(idx + 1));
-        return `
-          <div class="relative w-9 h-9 sm:w-11 sm:h-11 rounded border border-stone-200 bg-stone-100 overflow-hidden shrink-0 group/thumb shadow-2xs" title="${escapeHtml(e.day || 'Day ' + (idx + 1))}: ${escapeHtml(e.text ? e.text.slice(0, 60) : '')}">
-            ${thumb ? `
-              <img src="${thumb}" alt="${escapeHtml(e.day || 'Plate')}" class="w-full h-full object-contain" loading="lazy" />
-            ` : `
-              <div class="w-full h-full flex items-center justify-center font-mono text-[8px] text-stone-400">P</div>
-            `}
-            <span class="absolute bottom-0 right-0 font-mono text-[7.5px] font-bold bg-stone-900/80 text-white px-1 leading-none rounded-tl">${dayLabel}</span>
-          </div>
-        `;
-      }).join('');
-    }
 
     return `
       <div
@@ -256,90 +235,55 @@ function renderWeeks(weeks) {
         tabindex="0"
         onkeydown="if(event.key==='Enter') openDocket(${index})"
       >
-        <div class="flex flex-col sm:flex-row sm:items-stretch gap-0">
-
-          <!-- Left: photo preview (full-height, flush edge) -->
-          ${w.previewImage ? `
-            <div class="relative shrink-0 sm:w-40 md:w-44 overflow-hidden rounded-l-md bg-stone-100">
-              <img
-                src="${escapeHtml(w.previewImage)}"
-                alt="Week ${weekNum} preview"
-                loading="lazy"
-                class="w-full h-full object-contain min-h-[120px] sm:min-h-[160px]"
-              />
-              <!-- Week badge over photo -->
-              <span class="absolute top-3 left-3 font-mono text-[10px] font-bold bg-stone-900/80 text-stone-100 px-2 py-0.5 rounded tracking-widest uppercase">
-                Wk ${weekNum}
-              </span>
-            </div>
-          ` : `
-            <!-- No photo: minimal week badge column -->
-            <div class="shrink-0 sm:w-20 md:w-24 bg-stone-50 border-r border-stone-200 flex items-center justify-center rounded-l-md">
-              <div class="text-center py-6 sm:py-0">
-                <span class="font-mono text-2xl font-black text-stone-300">${weekNum}</span>
-                <p class="font-mono text-[8px] text-stone-400 uppercase tracking-widest mt-0.5">WK</p>
-              </div>
-            </div>
-          `}
-
-          <!-- Right: content -->
-          <div class="flex-1 min-w-0 p-4 sm:p-5 flex flex-col gap-1.5">
-
-            <!-- Date + current badge -->
+        <div class="p-4 sm:p-5">
+          <div class="flex items-center justify-between gap-3 flex-wrap mb-2">
             <div class="flex items-center gap-2 flex-wrap">
-              <span class="font-mono text-[10px] text-stone-400 uppercase tracking-wider">${formattedDate}</span>
+              <span class="font-mono text-[10px] font-semibold text-stone-600 uppercase tracking-wider">Week ${weekNum}</span>
+              <span class="text-stone-300" aria-hidden="true">·</span>
+              <time class="font-mono text-[10px] text-stone-500">${formattedDate}</time>
               ${isCurrent ? '<span class="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 uppercase tracking-widest">Current</span>' : ''}
             </div>
-
-            <!-- Title -->
+            ${w.sender ? `<span class="font-mono text-[10px] text-stone-500 truncate max-w-full">From ${escapeHtml(w.sender)}</span>` : ''}
+          </div>
+          <div class="flex items-baseline gap-2 min-w-0">
+            <span class="font-mono text-[10px] font-semibold text-stone-500 uppercase tracking-wider shrink-0">Subject</span>
             <h3 class="font-serif text-base sm:text-lg font-bold text-stone-900 leading-snug group-hover:text-red-900 transition line-clamp-2">
-              ${titleText}
+              ${subjectText}
             </h3>
-
-            <!-- Snippet -->
-            <p class="text-xs sm:text-sm text-stone-500 leading-relaxed line-clamp-2 flex-1">
+          </div>
+          ${titleText && titleText !== subjectText ? `<p class="mt-1 text-xs text-stone-500">${titleText}</p>` : ''}
+          <p class="mt-2 text-xs sm:text-sm text-stone-600 leading-relaxed line-clamp-2">
               ${snippetText}
-            </p>
-
-            <!-- 7-Photo Preview Strip -->
-            ${entriesStripHtml ? `
-              <div class="mt-1.5 flex items-center gap-1.5 overflow-x-auto pb-1">
-                ${entriesStripHtml}
-              </div>
-            ` : ''}
-
-            <!-- Footer row with Action Buttons -->
-            <div class="flex flex-wrap items-center justify-between gap-2 mt-2 pt-2 border-t border-stone-100">
-              <div class="flex items-center gap-2 text-[11px] font-mono text-stone-400">
-                <span>${photoCount} plates</span>
-                ${scriptureRef ? `<span class="text-stone-300">•</span><span class="text-amber-700 truncate max-w-[120px] sm:max-w-none">${scriptureRef}</span>` : ''}
-              </div>
-              <div class="flex items-center gap-2" onclick="event.stopPropagation()">
-                <a
-                  href="/week/${encodeURIComponent(w.slug || w.id)}"
-                  class="font-mono text-[10.5px] font-medium text-stone-700 hover:text-stone-950 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded border border-stone-200 transition"
-                  title="Open 7-Photo Weekly Journal Sheet"
-                >
-                  Sheet &rarr;
-                </a>
-                <a
-                  href="/book#chapter-week-${encodeURIComponent(w.slug || w.id)}"
-                  class="font-mono text-[10.5px] font-medium text-stone-700 hover:text-stone-950 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded border border-stone-200 transition"
-                  title="Open in Keepsake Book"
-                >
-                  Book
-                </a>
-                <a
-                  href="/book.pdf"
-                  download="Elder-Salviejo-Dumaguete-Mission-Record.pdf"
-                  class="font-mono text-[10.5px] font-medium text-red-800 hover:text-red-950 bg-red-50 hover:bg-red-100 px-2 py-0.5 rounded border border-red-200 transition"
-                  title="Download Commemorative PDF"
-                >
-                  PDF
-                </a>
-              </div>
+          </p>
+          <div class="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-stone-100">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-stone-600">
+              <span>${photoCount} photo plates</span>
+              ${scriptureRef ? `<span class="text-amber-800">Scripture: ${scriptureRef}</span>` : ''}
             </div>
-
+            <div class="flex items-center gap-2" onclick="event.stopPropagation()">
+              <a
+                href="/week/${encodeURIComponent(w.slug || w.id)}"
+                class="font-mono text-[10.5px] font-medium text-stone-700 hover:text-stone-950 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded border border-stone-200 transition"
+                title="Open weekly journal sheet"
+              >
+                Sheet &rarr;
+              </a>
+              <a
+                href="/book#chapter-week-${encodeURIComponent(w.slug || w.id)}"
+                class="font-mono text-[10.5px] font-medium text-stone-700 hover:text-stone-950 bg-stone-100 hover:bg-stone-200 px-2 py-0.5 rounded border border-stone-200 transition"
+                title="Open in Keepsake Book"
+              >
+                Book
+              </a>
+              <a
+                href="/book.pdf"
+                download="Elder-Salviejo-Dumaguete-Mission-Record.pdf"
+                class="font-mono text-[10.5px] font-medium text-red-800 hover:text-red-950 bg-red-50 hover:bg-red-100 px-2 py-0.5 rounded border border-red-200 transition"
+                title="Download Commemorative PDF"
+              >
+                PDF
+              </a>
+            </div>
           </div>
         </div>
       </div>
@@ -534,9 +478,11 @@ function filterWeeks() {
 
   const filtered = allWeeks.filter(w => {
     const title = (w.title || '').toLowerCase();
+    const subject = (w.rawSubject || '').toLowerCase();
+    const sender = (w.sender || '').toLowerCase();
     const snippet = (w.snippet || '').toLowerCase();
     const scripture = (w.verse && w.verse.text ? w.verse.text : '').toLowerCase();
-    return title.includes(query) || snippet.includes(query) || scripture.includes(query);
+    return title.includes(query) || subject.includes(query) || sender.includes(query) || snippet.includes(query) || scripture.includes(query);
   });
 
   renderWeeks(filtered);
