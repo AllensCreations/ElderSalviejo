@@ -682,21 +682,16 @@ function processWeeklyDiaryEmails() {
     
     Logger.log(`Processing email from ${sender}: "${subject}" received at ${date.toISOString()}`);
     
-    const rawAttachments = message.getAttachments();
-    const imageAttachments = rawAttachments.filter(att => {
-      const contentType = (att.getContentType() || '').toLowerCase();
-      return contentType.startsWith('image/') || 
-             att.getName().match(/\.(jpe?g|png|webp|heic)$/i);
-    });
+    const imageItems = collectEmailImageItems_(message);
     
-    Logger.log(`Found ${imageAttachments.length} image attachment(s).`);
+    Logger.log(`Found ${imageItems.length} total image(s) (direct attachments + Google Drive links).`);
 
     // -------------------------------------------------------------
     // BRANCH A: Direct Polaroid Gallery Upload
     // -------------------------------------------------------------
     if (isGalleryCode) {
-      if (imageAttachments.length === 0) {
-        Logger.log(`Skipping gallery upload for "${subject}": No photo attachments found.`);
+      if (imageItems.length === 0) {
+        Logger.log(`Skipping gallery upload for "${subject}": No photo attachments or Google Drive images found.`);
         markMessageProcessed_(messageId);
         applyGalleryProcessedLabel(thread);
         continue;
@@ -708,7 +703,7 @@ function processWeeklyDiaryEmails() {
       const galleryCategory = extractGalleryCategory(subject, secretGalleryCode);
       const cleanEmailBody = cleanEmailBodyText(body, secretGalleryCode);
 
-      const totalImages = imageAttachments.length;
+      const totalImages = imageItems.length;
       let processedIndex = 0;
       let batchNum = 1;
 
@@ -732,17 +727,12 @@ function processWeeklyDiaryEmails() {
           return;
         }
 
-        const currentBatchAtts = imageAttachments.slice(processedIndex, processedIndex + CONFIG.BATCH_SIZE);
-        Logger.log(`Compressing gallery batch #${batchNum} (photos ${processedIndex + 1} to ${processedIndex + currentBatchAtts.length} of ${totalImages})...`);
+        const currentBatchItems = imageItems.slice(processedIndex, processedIndex + CONFIG.BATCH_SIZE);
+        Logger.log(`Compressing gallery batch #${batchNum} (photos ${processedIndex + 1} to ${processedIndex + currentBatchItems.length} of ${totalImages})...`);
 
-        const encodedImages = currentBatchAtts.map((att, idx) => {
-          const compressed = compressAndResizeAttachment(att, 800);
-          return {
-            filename: att.getName() || `photo_${processedIndex + idx + 1}.jpg`,
-            mimeType: compressed.mimeType,
-            dataUri: compressed.dataUri
-          };
-        });
+        const encodedImages = currentBatchItems
+          .map((item, idx) => encodeImageItem_(item, 800, processedIndex + idx + 1))
+          .filter(Boolean);
 
         const batchSlug = batchNum === 1 ? gallerySlug : `${gallerySlug}-part-${batchNum}`;
         const galleryEntries = encodedImages.map((img, idx) => ({
@@ -775,7 +765,7 @@ function processWeeklyDiaryEmails() {
           return;
         }
 
-        processedIndex += currentBatchAtts.length;
+        processedIndex += currentBatchItems.length;
         batchNum++;
       }
 
@@ -804,17 +794,12 @@ function processWeeklyDiaryEmails() {
     const weekSlug = generateSlug(weekTitle, date);
     const diaryCategory = extractGalleryCategory(subject, secretDiaryCode);
 
-    const mainAttachments = imageAttachments.slice(0, CONFIG.BATCH_SIZE);
-    Logger.log(`Compressing ${mainAttachments.length} main diary photo(s)...`);
+    const mainItems = imageItems.slice(0, CONFIG.BATCH_SIZE);
+    Logger.log(`Compressing ${mainItems.length} main diary photo(s)...`);
 
-    const encodedImages = mainAttachments.map((att, idx) => {
-      const compressed = compressAndResizeAttachment(att, 800);
-      return {
-        filename: att.getName() || `photo_${idx + 1}.jpg`,
-        mimeType: compressed.mimeType,
-        dataUri: compressed.dataUri
-      };
-    });
+    const encodedImages = mainItems
+      .map((item, idx) => encodeImageItem_(item, 800, idx + 1))
+      .filter(Boolean);
 
     const parsedData = parseDiaryContent(body, encodedImages);
     const taggedEntries = parsedData.entries.map(e => ({
@@ -842,9 +827,9 @@ function processWeeklyDiaryEmails() {
       continue;
     }
 
-    if (imageAttachments.length > CONFIG.BATCH_SIZE) {
+    if (imageItems.length > CONFIG.BATCH_SIZE) {
       let extraIndex = CONFIG.BATCH_SIZE;
-      const totalImages = imageAttachments.length;
+      const totalImages = imageItems.length;
       let partNum = 2;
 
       while (extraIndex < totalImages) {
@@ -866,15 +851,10 @@ function processWeeklyDiaryEmails() {
           return;
         }
 
-        const extraBatch = imageAttachments.slice(extraIndex, extraIndex + CONFIG.BATCH_SIZE);
-        const encodedExtra = extraBatch.map((att, idx) => {
-          const comp = compressAndResizeAttachment(att, 800);
-          return {
-            filename: att.getName() || `photo_${extraIndex + idx + 1}.jpg`,
-            mimeType: comp.mimeType,
-            dataUri: comp.dataUri
-          };
-        });
+        const extraBatch = imageItems.slice(extraIndex, extraIndex + CONFIG.BATCH_SIZE);
+        const encodedExtra = extraBatch
+          .map((item, idx) => encodeImageItem_(item, 800, extraIndex + idx + 1))
+          .filter(Boolean);
 
         const extraEntries = encodedExtra.map((img, idx) => ({
           day: `PHOTO_${extraIndex + idx + 1}`,
@@ -906,11 +886,11 @@ function processWeeklyDiaryEmails() {
     clearContinuationState_();
     markMessageProcessed_(messageId);
     applyProcessedLabel(thread);
-    Logger.log(`Successfully ingested and published weekly diary: "${weekTitle}" [${imageAttachments.length} photos total]`);
+    Logger.log(`Successfully ingested and published weekly diary: "${weekTitle}" [${imageItems.length} photos total]`);
 
     const liveUrl = `${getSiteUrl()}/week/${weekSlug}`;
     const dbSubscribers = ingestResult.subscribers || [];
-    payload.imageCount = imageAttachments.length;
+    payload.imageCount = imageItems.length;
     sendSuccessReplyToSender_(thread, sender, payload, liveUrl, dbSubscribers);
     dispatchWeeklyBroadcast_(payload, liveUrl, sender, dbSubscribers);
   }
@@ -928,13 +908,9 @@ function resumeContinuationJob_(state, startTime) {
     }
 
     const thread = message.getThread();
-    const rawAttachments = message.getAttachments();
-    const imageAttachments = rawAttachments.filter(att => {
-      const ct = (att.getContentType() || '').toLowerCase();
-      return ct.startsWith('image/') || att.getName().match(/\.(jpe?g|png|webp|heic)$/i);
-    });
+    const imageItems = collectEmailImageItems_(message);
 
-    const totalImages = imageAttachments.length;
+    const totalImages = imageItems.length;
     let processedIndex = state.processedCount || 0;
     let batchNum = Math.floor(processedIndex / CONFIG.BATCH_SIZE) + 1;
 
@@ -947,17 +923,12 @@ function resumeContinuationJob_(state, startTime) {
         return 'PAUSED';
       }
 
-      const currentBatchAtts = imageAttachments.slice(processedIndex, processedIndex + CONFIG.BATCH_SIZE);
-      Logger.log(`Resuming batch #${batchNum} (${processedIndex + 1} to ${processedIndex + currentBatchAtts.length} of ${totalImages})...`);
+      const currentBatchItems = imageItems.slice(processedIndex, processedIndex + CONFIG.BATCH_SIZE);
+      Logger.log(`Resuming batch #${batchNum} (${processedIndex + 1} to ${processedIndex + currentBatchItems.length} of ${totalImages})...`);
 
-      const encodedImages = currentBatchAtts.map((att, idx) => {
-        const compressed = compressAndResizeAttachment(att, 800);
-        return {
-          filename: att.getName() || `photo_${processedIndex + idx + 1}.jpg`,
-          mimeType: compressed.mimeType,
-          dataUri: compressed.dataUri
-        };
-      });
+      const encodedImages = currentBatchItems
+        .map((item, idx) => encodeImageItem_(item, 800, processedIndex + idx + 1))
+        .filter(Boolean);
 
       const batchSlug = `${state.slug}-part-${batchNum}`;
       const galleryEntries = encodedImages.map((img, idx) => ({
@@ -990,7 +961,7 @@ function resumeContinuationJob_(state, startTime) {
         return 'PAUSED';
       }
 
-      processedIndex += currentBatchAtts.length;
+      processedIndex += currentBatchItems.length;
       batchNum++;
     }
 
@@ -1542,8 +1513,8 @@ function removeAllTriggers() {
 /**
  * Parses daily markdown blocks and weekly scripture verse.
  */
- function parseDiaryContent(bodyText, encodedImages) {
-  let cleanBody = (bodyText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+function parseDiaryContent(bodyText, encodedImages) {
+  let cleanBody = stripDriveAttachmentLinks_((bodyText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n'));
   let extractedVerse = null;
 
   // ── Step 1: Strip boilerplate report sections ──────────────────────────────
@@ -2015,13 +1986,42 @@ function cleanEmailBodyText(rawBody, secretCode) {
   // 3. Strip standalone bracketed numeric tags (e.g. [123456], (789012))
   clean = clean.replace(/[\(\[]\s*\d{4,8}\s*[\)\]]/g, '');
 
-  // 4. Strip email signatures and client footers
+  // 4. Strip Google Drive attachment chips/links that were converted into images
+  clean = stripDriveAttachmentLinks_(clean);
+
+  // 5. Strip email signatures and client footers
   clean = clean.replace(/--\s*[\r\n]+[\s\S]*$/g, '');
   clean = clean.replace(/On\s.+wrote:[\s\S]*$/i, '');
   clean = clean.replace(/Sent from my (?:iPhone|iPad|Android|Galaxy|mobile device)[\s\S]*/i, '');
   clean = clean.replace(/Get Outlook for (?:iOS|Android)[\s\S]*/i, '');
 
   return clean.trim();
+}
+
+/**
+ * Removes Gmail-inserted Google Drive attachment chip blocks and raw Drive URLs
+ * from plain-text email bodies so they do not appear as clutter in captions or entries.
+ */
+function stripDriveAttachmentLinks_(text) {
+  if (!text) return '';
+  let out = String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+
+  // Remove Gmail Drive chip triplets:
+  // <https://drive.google.com/file/d/...>
+  // filename.jpg
+  // <https://drive.google.com/file/d/...>
+  out = out.replace(
+    /<https?:\/\/(?:drive\.google\.com|lh3\.googleusercontent\.com\/d\/)[^>]+>\s*\n\s*[^\n<>]+\.(?:jpe?g|png|webp|heic|gif)\s*\n\s*<https?:\/\/(?:drive\.google\.com|lh3\.googleusercontent\.com\/d\/)[^>]+>/gi,
+    ''
+  );
+
+  // Remove remaining angle-bracketed or bare Google Drive file/folder/open/uc/thumbnail URLs
+  out = out.replace(/<?https?:\/\/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?|thumbnail\?|drive\/(?:u\/\d+\/)?folders\/|folderview\?id=)[^\s>]+>?/gi, '');
+  out = out.replace(/<?https?:\/\/lh3\.googleusercontent\.com\/d\/[^\s>]+>?/gi, '');
+
+  // Collapse excessive blank lines created by stripping chips
+  out = out.replace(/\n{3,}/g, '\n\n');
+  return out.trim();
 }
 
 function extractGalleryCategory(subject, secretCode) {
@@ -2047,30 +2047,263 @@ function extractGalleryCategory(subject, secretCode) {
   return 'Mission';
 }
 
-function compressAndResizeAttachment(att, targetWidth) {
-  targetWidth = targetWidth || 800;
-  const originalBytes = att.getBytes();
-  const origKb = Math.round(originalBytes.length / 1024);
-  const contentType = att.getContentType() || 'image/jpeg';
+/**
+ * Returns true if the filename or MIME type represents a supported image.
+ */
+function isImageFilenameOrMime_(name, mimeType) {
+  const ct = String(mimeType || '').toLowerCase();
+  if (ct.startsWith('image/')) return true;
+  return /\.(jpe?g|png|webp|heic|gif)$/i.test(String(name || ''));
+}
 
-  // If the image size is already small (<= 200 KB), preserve original quality and skip compression
-  const MAX_UNCOMPRESSED_KB = 200;
-  if (origKb <= MAX_UNCOMPRESSED_KB) {
-    Logger.log(`Image "${att.getName()}" is already optimal (${origKb} KB <= ${MAX_UNCOMPRESSED_KB} KB). Skipping compression.`);
+/**
+ * Extracts deduplicated Google Drive file IDs and folder IDs from an email's
+ * plain-text and HTML bodies (e.g. when Gmail converts oversized attachments to Drive links).
+ */
+function extractDriveLinksFromEmail_(plainBody, htmlBody) {
+  const combined = `${htmlBody || ''}\n${plainBody || ''}`.replace(/&amp;/gi, '&');
+  const fileIds = [];
+  const folderIds = [];
+  const seenFiles = new Set();
+  const seenFolders = new Set();
+
+  const addFile = id => {
+    if (id && !seenFiles.has(id)) {
+      seenFiles.add(id);
+      fileIds.push(id);
+    }
+  };
+  const addFolder = id => {
+    if (id && !seenFolders.has(id)) {
+      seenFolders.add(id);
+      folderIds.push(id);
+    }
+  };
+
+  const filePatterns = [
+    /https?:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]{15,})/gi,
+    /https?:\/\/drive\.google\.com\/(?:open|uc|thumbnail)\?[^"'\s<>]*\bid=([A-Za-z0-9_-]{15,})/gi,
+    /https?:\/\/lh3\.googleusercontent\.com\/d\/([A-Za-z0-9_-]{15,})/gi
+  ];
+  filePatterns.forEach(re => {
+    let m;
+    while ((m = re.exec(combined)) !== null) {
+      addFile(m[1]);
+    }
+  });
+
+  const folderPatterns = [
+    /https?:\/\/drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/([A-Za-z0-9_-]{15,})/gi,
+    /https?:\/\/drive\.google\.com\/folderview\?[^"'\s<>]*\bid=([A-Za-z0-9_-]{15,})/gi
+  ];
+  folderPatterns.forEach(re => {
+    let m;
+    while ((m = re.exec(combined)) !== null) {
+      addFolder(m[1]);
+    }
+  });
+
+  return { fileIds, folderIds };
+}
+
+/**
+ * Collects all images from a GmailMessage: both direct image attachments
+ * and any Google Drive file/folder links embedded in the email body.
+ */
+function collectEmailImageItems_(message) {
+  const items = [];
+  const rawAttachments = message.getAttachments() || [];
+  rawAttachments.forEach(att => {
+    if (isImageFilenameOrMime_(att.getName(), att.getContentType())) {
+      items.push({
+        type: 'attachment',
+        name: att.getName(),
+        attachment: att
+      });
+    }
+  });
+
+  let plainBody = '';
+  let htmlBody = '';
+  try { plainBody = message.getPlainBody() || ''; } catch (_) {}
+  try { htmlBody = message.getBody() || ''; } catch (_) {}
+
+  const { fileIds, folderIds } = extractDriveLinksFromEmail_(plainBody, htmlBody);
+  const seenDriveFileIds = new Set();
+
+  const pushDriveFile = (file, fallbackId) => {
+    const id = file ? file.getId() : fallbackId;
+    if (!id || seenDriveFileIds.has(id)) return;
+    if (file) {
+      const name = file.getName() || `drive_${id}.jpg`;
+      const mimeType = file.getMimeType() || '';
+      if (!isImageFilenameOrMime_(name, mimeType)) {
+        Logger.log(`Skipping non-image Google Drive file "${name}" (${mimeType || 'unknown'})`);
+        return;
+      }
+      seenDriveFileIds.add(id);
+      items.push({
+        type: 'drive',
+        fileId: id,
+        name: name,
+        mimeType: mimeType,
+        file: file
+      });
+    } else {
+      seenDriveFileIds.add(id);
+      items.push({
+        type: 'drive',
+        fileId: id,
+        name: `drive_${id}.jpg`,
+        mimeType: '',
+        file: null
+      });
+    }
+  };
+
+  // Expand any shared Drive folder links into their contained image files
+  folderIds.forEach(folderId => {
+    try {
+      const folder = DriveApp.getFolderById(folderId);
+      const files = folder.getFiles();
+      while (files.hasNext()) {
+        pushDriveFile(files.next(), null);
+      }
+    } catch (err) {
+      Logger.log(`Could not open Google Drive folder ${folderId}: ${err.toString()}`);
+    }
+  });
+
+  // Resolve individual Drive file links
+  fileIds.forEach(fileId => {
+    if (seenDriveFileIds.has(fileId)) return;
+    try {
+      const file = DriveApp.getFileById(fileId);
+      pushDriveFile(file, fileId);
+    } catch (err) {
+      Logger.log(`DriveApp.getFileById(${fileId}) unavailable (${err.toString()}); will attempt public Drive fetch.`);
+      pushDriveFile(null, fileId);
+    }
+  });
+
+  return items;
+}
+
+/**
+ * Encodes a unified image item (direct attachment or Google Drive file) into { filename, mimeType, dataUri }.
+ */
+function encodeImageItem_(item, targetWidth, fallbackIndex) {
+  const defaultName = `photo_${fallbackIndex || 1}.jpg`;
+  if (!item) return null;
+
+  if (item.type === 'attachment' && item.attachment) {
+    const compressed = compressAndResizeAttachment(item.attachment, targetWidth);
     return {
-      mimeType: contentType,
-      dataUri: `data:${contentType};base64,${Utilities.base64Encode(originalBytes)}`
+      filename: item.attachment.getName() || defaultName,
+      mimeType: compressed.mimeType,
+      dataUri: compressed.dataUri
     };
   }
 
-  Logger.log(`Image "${att.getName()}" (${origKb} KB) exceeds ${MAX_UNCOMPRESSED_KB} KB. Compressing via Drive thumbnailer...`);
-  let tempFile = null;
+  if (item.type === 'drive') {
+    const compressed = compressDriveFile_(item, targetWidth);
+    if (!compressed) return null;
+    return {
+      filename: compressed.filename || item.name || defaultName,
+      mimeType: compressed.mimeType,
+      dataUri: compressed.dataUri
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Compresses and base64-encodes a Google Drive image file by fileId / DriveFile.
+ */
+function compressDriveFile_(item, targetWidth) {
+  targetWidth = targetWidth || 800;
+  const fileId = item.fileId;
+  const displayName = item.name || `drive_${fileId}.jpg`;
+  const MAX_UNCOMPRESSED_KB = 200;
+
+  if (item.file) {
+    const sizeKb = Math.round((item.file.getSize() || 0) / 1024);
+    if (sizeKb > 0 && sizeKb <= MAX_UNCOMPRESSED_KB) {
+      const blob = item.file.getBlob();
+      const ct = blob.getContentType() || item.mimeType || 'image/jpeg';
+      Logger.log(`Drive image "${displayName}" is already optimal (${sizeKb} KB <= ${MAX_UNCOMPRESSED_KB} KB). Skipping compression.`);
+      return {
+        filename: displayName,
+        mimeType: ct,
+        dataUri: `data:${ct};base64,${Utilities.base64Encode(blob.getBytes())}`
+      };
+    }
+
+    const thumbResult = fetchDriveThumbnailDataUri_(fileId, displayName, targetWidth, sizeKb, false);
+    if (thumbResult) {
+      return {
+        filename: displayName,
+        mimeType: thumbResult.mimeType,
+        dataUri: thumbResult.dataUri
+      };
+    }
+
+    // Fallback to raw Drive blob if thumbnailer is unavailable
+    try {
+      const blob = item.file.getBlob();
+      const bytes = blob.getBytes();
+      const ct = blob.getContentType() || item.mimeType || 'image/jpeg';
+      Logger.log(`Using original Drive file for "${displayName}" (${Math.round(bytes.length / 1024)} KB)`);
+      return {
+        filename: displayName,
+        mimeType: ct,
+        dataUri: `data:${ct};base64,${Utilities.base64Encode(bytes)}`
+      };
+    } catch (blobErr) {
+      Logger.log(`Failed to read Drive blob for "${displayName}": ${blobErr.toString()}`);
+      return null;
+    }
+  }
+
+  // Public / unowned Drive link fallback via direct thumbnail or uc?export=download
+  const publicThumb = fetchDriveThumbnailDataUri_(fileId, displayName, targetWidth, 0, false);
+  if (publicThumb) {
+    return {
+      filename: displayName,
+      mimeType: publicThumb.mimeType,
+      dataUri: publicThumb.dataUri
+    };
+  }
 
   try {
-    const blob = Utilities.newBlob(originalBytes, contentType, att.getName());
-    tempFile = DriveApp.createFile(blob);
-    const fileId = tempFile.getId();
+    const downloadUrl = 'https://drive.google.com/uc?export=download&id=' + encodeURIComponent(fileId);
+    const res = UrlFetchApp.fetch(downloadUrl, { muteHttpExceptions: true, followRedirects: true });
+    if (res.getResponseCode() === 200) {
+      const blob = res.getBlob();
+      const ct = (blob.getContentType() || '').toLowerCase();
+      if (ct.startsWith('image/')) {
+        const bytes = blob.getBytes();
+        Logger.log(`Fetched public Drive image "${displayName}" (${Math.round(bytes.length / 1024)} KB)`);
+        return {
+          filename: blob.getName() || displayName,
+          mimeType: ct,
+          dataUri: `data:${ct};base64,${Utilities.base64Encode(bytes)}`
+        };
+      }
+    }
+  } catch (err) {
+    Logger.log(`Public Drive download failed for ${fileId}: ${err.toString()}`);
+  }
 
+  return null;
+}
+
+/**
+ * Fetches a resized JPEG thumbnail data URI for an existing Google Drive file ID.
+ */
+function fetchDriveThumbnailDataUri_(fileId, displayName, targetWidth, origKb, allowPublicShare) {
+  try {
     const driveApiUrl = 'https://www.googleapis.com/drive/v3/files/' + fileId + '?fields=thumbnailLink';
     let thumbnailLink = null;
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -2106,31 +2339,75 @@ function compressAndResizeAttachment(att, targetWidth) {
 
       if (resizedRes.getResponseCode() === 200) {
         const resizedBlob = resizedRes.getBlob();
-        const base64Data = Utilities.base64Encode(resizedBlob.getBytes());
+        const ct = (resizedBlob.getContentType() || '').toLowerCase();
+        if (ct.startsWith('image/')) {
+          const base64Data = Utilities.base64Encode(resizedBlob.getBytes());
+          const compKb = Math.round(base64Data.length * 0.75 / 1024);
+          Logger.log(`Compressed "${displayName}": ${origKb} KB -> ${compKb} KB`);
+          return {
+            mimeType: 'image/jpeg',
+            dataUri: 'data:image/jpeg;base64,' + base64Data
+          };
+        }
+      }
+    }
+
+    if (allowPublicShare) {
+      try {
+        DriveApp.getFileById(fileId).setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (_) {}
+    }
+
+    const directUrl = 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w' + targetWidth;
+    const directRes = UrlFetchApp.fetch(directUrl, {
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+      muteHttpExceptions: true
+    });
+
+    if (directRes.getResponseCode() === 200 && directRes.getBlob().getBytes().length > 0) {
+      const directBlob = directRes.getBlob();
+      const ct = (directBlob.getContentType() || '').toLowerCase();
+      if (ct.startsWith('image/')) {
+        const base64Data = Utilities.base64Encode(directBlob.getBytes());
         const compKb = Math.round(base64Data.length * 0.75 / 1024);
-        Logger.log(`Compressed "${att.getName()}": ${origKb} KB -> ${compKb} KB`);
-        
+        Logger.log(`Compressed "${displayName}" via direct thumbnailer: ${origKb} KB -> ${compKb} KB`);
         return {
           mimeType: 'image/jpeg',
           dataUri: 'data:image/jpeg;base64,' + base64Data
         };
       }
     }
+  } catch (err) {
+    Logger.log(`Notice: Drive thumbnailer skipped for "${displayName}": ${err.toString()}`);
+  }
+  return null;
+}
 
-    tempFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    const directUrl = 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w' + targetWidth;
-    const directRes = UrlFetchApp.fetch(directUrl, { muteHttpExceptions: true });
+function compressAndResizeAttachment(att, targetWidth) {
+  targetWidth = targetWidth || 800;
+  const originalBytes = att.getBytes();
+  const origKb = Math.round(originalBytes.length / 1024);
+  const contentType = att.getContentType() || 'image/jpeg';
 
-    if (directRes.getResponseCode() === 200 && directRes.getBlob().getBytes().length > 0) {
-      const directBlob = directRes.getBlob();
-      const base64Data = Utilities.base64Encode(directBlob.getBytes());
-      const compKb = Math.round(base64Data.length * 0.75 / 1024);
-      Logger.log(`Compressed "${att.getName()}" via direct thumbnailer: ${origKb} KB -> ${compKb} KB`);
-      
-      return {
-        mimeType: 'image/jpeg',
-        dataUri: 'data:image/jpeg;base64,' + base64Data
-      };
+  // If the image size is already small (<= 200 KB), preserve original quality and skip compression
+  const MAX_UNCOMPRESSED_KB = 200;
+  if (origKb <= MAX_UNCOMPRESSED_KB) {
+    Logger.log(`Image "${att.getName()}" is already optimal (${origKb} KB <= ${MAX_UNCOMPRESSED_KB} KB). Skipping compression.`);
+    return {
+      mimeType: contentType,
+      dataUri: `data:${contentType};base64,${Utilities.base64Encode(originalBytes)}`
+    };
+  }
+
+  Logger.log(`Image "${att.getName()}" (${origKb} KB) exceeds ${MAX_UNCOMPRESSED_KB} KB. Compressing via Drive thumbnailer...`);
+  let tempFile = null;
+
+  try {
+    const blob = Utilities.newBlob(originalBytes, contentType, att.getName());
+    tempFile = DriveApp.createFile(blob);
+    const thumbResult = fetchDriveThumbnailDataUri_(tempFile.getId(), att.getName(), targetWidth, origKb, true);
+    if (thumbResult) {
+      return thumbResult;
     }
   } catch (err) {
     Logger.log(`Notice: Drive compression skipped for "${att.getName()}": ${err.toString()}`);
